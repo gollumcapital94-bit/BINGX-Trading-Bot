@@ -1,21 +1,5 @@
 [
   {
-    "symbol": "ENA/USDT:USDT",
-    "demo": true,
-    "status": "filled",
-    "entry_type": "limit",
-    "order_id": "2127750335695949824",
-    "entry_price": 0.10961,
-    "max_high_5m": 0.11107,
-    "leverage": 20,
-    "amount": 45355.09,
-    "created_ts": 1796130186502,
-    "filled_ts": 1796131322000,
-    "tp_price": 0.11644,
-    "tp_distance_pct": null,
-    "tp_order_id": "adjunto"
-  },
-  {
     "symbol": "ZEC/USDT:USDT",
     "demo": true,
     "status": "pending",
@@ -32,17 +16,33 @@
     "tp_order_id": "adjunto"
   },
   {
+    "symbol": "ENA/USDT:USDT",
+    "demo": true,
+    "status": "filled",
+    "entry_type": "limit",
+    "order_id": "2127750335695949824",
+    "entry_price": 0.10961,
+    "max_high_5m": 0.11107,
+    "leverage": 20,
+    "amount": 45355.09,
+    "created_ts": 1796130186502,
+    "filled_ts": 1796131322000,
+    "tp_price": 0.11644,
+    "tp_distance_pct": null,
+    "tp_order_id": "adjunto"
+  },
+  {
     "symbol": "NEAR/USDT:USDT",
     "demo": true,
-    "status": "pending",
+    "status": "filled",
     "entry_type": "limit",
     "order_id": "2127841030972641280",
-    "entry_price": 3.2978,
+    "entry_price": 3.297,
     "max_high_5m": 3.356,
     "leverage": 40,
     "amount": 20693.0,
     "created_ts": 1796151809911,
-    "filled_ts": null,
+    "filled_ts": 1796152558000,
     "tp_price": 3.549,
     "tp_distance_pct": null,
     "tp_order_id": "adjunto"
