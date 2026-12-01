@@ -5,14 +5,14 @@
     "symbols": []
   },
   "demo": {
-    "last_check_ms": 1796144436919,
+    "last_check_ms": 1796148035164,
     "notified": [
       "I:RUNE-USDT:1795738740000",
-      "F:2126512231081316352"
+      "F:2126512231081316352",
+      "I:BANANA-USDT:1796144974000",
+      "I:BLESS-USDT:1796144872000"
     ],
     "symbols": [
-      "BANANA-USDT",
-      "BLESS-USDT",
       "ENA-USDT"
     ]
   }
