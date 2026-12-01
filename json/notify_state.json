@@ -5,7 +5,7 @@
     "symbols": []
   },
   "demo": {
-    "last_check_ms": 1796155238182,
+    "last_check_ms": 1796158837166,
     "notified": [
       "I:RUNE-USDT:1795738740000",
       "F:2126512231081316352",
@@ -14,7 +14,37 @@
     ],
     "symbols": [
       "ENA-USDT",
-      "NEAR-USDT"
-    ]
+      "NEAR-USDT",
+      "ZEC-USDT"
+    ],
+    "snapshot": {
+      "ENA-USDT|LONG": {
+        "symbol": "ENA-USDT",
+        "side": "LONG",
+        "entry": 0.10961,
+        "contracts": 45355.09,
+        "leverage": 20.0,
+        "margin": 248.568570745,
+        "ts": 1796158837166
+      },
+      "NEAR-USDT|LONG": {
+        "symbol": "NEAR-USDT",
+        "side": "LONG",
+        "entry": 3.297,
+        "contracts": 20693.0,
+        "leverage": 40.0,
+        "margin": 1705.6205249999998,
+        "ts": 1796158837166
+      },
+      "ZEC-USDT|LONG": {
+        "symbol": "ZEC-USDT",
+        "side": "LONG",
+        "entry": 860.71,
+        "contracts": 11.375,
+        "leverage": 35.0,
+        "margin": 279.73075,
+        "ts": 1796158837166
+      }
+    }
   }
 }
