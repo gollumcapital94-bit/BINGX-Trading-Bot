@@ -14,5 +14,37 @@
     "tp_price": 0.11644,
     "tp_distance_pct": null,
     "tp_order_id": "adjunto"
+  },
+  {
+    "symbol": "ZEC/USDT:USDT",
+    "demo": true,
+    "status": "pending",
+    "entry_type": "limit",
+    "order_id": "2127841015193669632",
+    "entry_price": 860.71,
+    "max_high_5m": 882.74,
+    "leverage": 35,
+    "amount": 11.375,
+    "created_ts": 1796151806149,
+    "filled_ts": null,
+    "tp_price": 943.33,
+    "tp_distance_pct": null,
+    "tp_order_id": "adjunto"
+  },
+  {
+    "symbol": "NEAR/USDT:USDT",
+    "demo": true,
+    "status": "pending",
+    "entry_type": "limit",
+    "order_id": "2127841030972641280",
+    "entry_price": 3.2978,
+    "max_high_5m": 3.356,
+    "leverage": 40,
+    "amount": 20693.0,
+    "created_ts": 1796151809911,
+    "filled_ts": null,
+    "tp_price": 3.549,
+    "tp_distance_pct": null,
+    "tp_order_id": "adjunto"
   }
 ]
