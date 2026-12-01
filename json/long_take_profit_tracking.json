@@ -18,15 +18,15 @@
   {
     "symbol": "BANANA/USDT:USDT",
     "demo": true,
-    "status": "pending",
+    "status": "filled",
     "entry_type": "limit",
     "order_id": "2127765505944064000",
-    "entry_price": 2.6640500000000005,
+    "entry_price": 2.664,
     "max_high_5m": 2.71,
     "leverage": 25,
     "amount": 1852.8864,
     "created_ts": 1796133803366,
-    "filled_ts": null,
+    "filled_ts": 1796134037000,
     "tp_price": 2.822,
     "tp_distance_pct": null,
     "tp_order_id": "adjunto"
