@@ -19,8 +19,8 @@ PASOS 2 a 9 = FILTROS OBLIGATORIOS (el par debe pasarlos todos):
   Paso 8 (5m): idéntico al Paso 7 en 5m.
   Paso 9: volumen 24h >= MIN_VOLUME_24H_USDT.
 
-PASO 10 (ciclo en 4h) decide la DIRECCIÓN. NO existe "fin de ciclo": cada
-combinación de SMA20 / EMA50 / EMA200 en 4h indica qué hacer.
+PASO 10 (ciclo en 4h) decide la DIRECCIÓN. Cada combinación de SMA20 / EMA50 /
+EMA200 en 4h indica qué hacer (salvo P4, que se IGNORA).
   RSI6 de 15m y 5m: se miden en la vela VERDE más cercana hacia atrás desde
   la vela roja del máximo (sin límite de retroceso). "Sobrecomprado" = >= 90.
 
@@ -43,18 +43,28 @@ combinación de SMA20 / EMA50 / EMA200 en 4h indica qué hacer.
           RSI6 15m o 5m >= 90 -> LONG | ambos < 90 -> SHORT.
         * LIMPIO (P2a) o RE-CRUCE (ambas se metieron bajo la EMA200, salieron
           y la SMA20 cruzó por primera vez sobre la EMA50): SIEMPRE SHORT.
-  Resto de patrones (P3 y el antiguo "fin de ciclo"): SIEMPRE SHORT.
+
+  P4 (ELIMINADO): EMA50 SOBRE la EMA200 pero la SMA20 YA CRUZÓ por debajo de la
+    EMA200 (antiguo "fin de ciclo"). El bot NO opera este patrón: se descarta en
+    el Paso 10 aunque haya singularidad, sin entrada y sin aviso.
+  P3 (SMA20 sobre la EMA200 y EMA50 bajo ella): SIEMPRE SHORT.
   En P2a/P2b/TRENZADO además se anota el RSI6 "macro" de la vela 4h anterior ya cerrada.
 
 PASOS 11 y 12 (SINGULARIDAD): 15m y, si no, 5m. Solo S > 0.
   Todos los LONG y SHORT pasan por la cadena completa.
+  Ecuación:
+    a = amplitud del impulso = |W%R6 - W%R12|
+    r = rigidez de la vela   = RSI6 - RSI12   (x2 si |W%R6| > 50)
+    k = EXCENTRICIDAD        = a / r   (a / |r| si la vela del máximo en 1h es roja)
+    S = SINGULARIDAD         = ln(2k) - 1     (pasa si S > 0, o sea k > e/2 ~ 1.36)
 
 PASO 13: apalancamiento y tamaño.
   SHORT: 80 / distancia% del máximo(5m) al precio de referencia.
   LONG : 80 / distancia% del precio de referencia a la EMA200(5m).
 
-RIESGO (todas las entradas): BINGX_LOW_RISK=true -> 5% de la cuenta;
-false -> 10%. Siempre con el tope del apalancamiento.
+RIESGO (todas las entradas): BINGX_LOW_RISK=true -> 5% del MARGEN LIBRE;
+false -> 10% del MARGEN LIBRE (no del margen total). Siempre con el tope del
+apalancamiento.
 
 LECTURA DE MERCADO SIEMPRE REAL: evaluate_symbol recibe la conexión de
 MERCADO. get_max_leverage_for_symbol() y calculate_position_size() se
@@ -84,8 +94,8 @@ def _env_flag(name: str, default: str = "false") -> bool:
 # ----------------------------------------------------------------------
 RSI_OVERBOUGHT = 90  # RSI6 > 90 = sobrecompra
 MIN_VOLUME_24H_USDT = 2_000_000
-MARGIN_PCT_OF_ACCOUNT = 0.10  # BINGX_LOW_RISK=false
-MARGIN_PCT_REDUCED = 0.05     # BINGX_LOW_RISK=true
+MARGIN_PCT_OF_ACCOUNT = 0.10  # BINGX_LOW_RISK=false (se aplica sobre el margen LIBRE)
+MARGIN_PCT_REDUCED = 0.05     # BINGX_LOW_RISK=true  (se aplica sobre el margen LIBRE)
 LEVERAGE_BASE = 80
 LEVERAGE_ROUND_STEP = 5
 
@@ -93,7 +103,7 @@ LOW_RISK = _env_flag("BINGX_LOW_RISK", "true")      # 5% (true) o 10% (false)
 
 
 def margin_fraction_normal() -> float:
-    """Fracción de la cuenta para TODAS las entradas (SHORT y LONG)."""
+    """Fracción del margen LIBRE para TODAS las entradas (SHORT y LONG)."""
     return MARGIN_PCT_REDUCED if LOW_RISK else MARGIN_PCT_OF_ACCOUNT
 
 
@@ -495,13 +505,14 @@ def detectar_trenza_4h(s20: pd.Series, e50: pd.Series, e200: pd.Series):
 
 async def check_step_10(exchange, symbol: str):
     """
-    No existe "fin de ciclo": todo patrón indica una operación.
+    Todo patrón indica una operación, SALVO P4 que se ignora (se descarta).
     Devuelve `tipo`:
       "L1"          -> ambas bajo EMA200, SMA20 bajo EMA50 (LONG convencional)
       "P1"          -> ambas bajo EMA200, SMA20 sobre EMA50 (SHORT con posible conversión a LONG)
       "TRENZADO"    -> ambas sobre EMA200, SMA20 sobre EMA50 pero con la SMA20 "trenzada"
                        en el tramo actual (SHORT, o LONG si RSI6 15m/5m >= 90)
-      "SHORT_FIJO"  -> resto de patrones: siempre SHORT, el RSI 15m/5m no aplica
+      "SHORT_FIJO"  -> P2a, P2b y P3: siempre SHORT, el RSI 15m/5m no aplica
+    P4 (EMA50 sobre la EMA200 y SMA20 bajo la EMA200) -> se DESCARTA: no se opera.
     La dirección FINAL la fija resolver_direccion() con los RSI6 de 15m/5m.
     """
     df_4h, err = await _fetch_closed_df(exchange, symbol, "4h", OHLCV_LIMIT_4H, MIN_CANDLES_4H)
@@ -549,9 +560,13 @@ async def check_step_10(exchange, symbol: str):
                       "macro_aplica": True, "rsi6_4h_macro": macro}
 
     if s20 <= e200:
-        # Antiguo "fin de ciclo": SMA20 bajo la EMA200 con la EMA50 aún sobre ella -> ahora SHORT.
-        return True, {**base, "tipo": "SHORT_FIJO", "direccion": "short",
-                      "patron": "P4_antiguo_fin_ciclo_sma20_bajo_ema200_ema50_sobre"}
+        # P4 (antiguo "fin de ciclo"): EMA50 sobre la EMA200 y la SMA20 ya cruzó bajo la EMA200.
+        # ELIMINADO: el bot no lo opera, aunque haya singularidad.
+        return False, {
+            "reason": "[Paso 10] Patrón P4 (EMA50(4h) sobre la EMA200 y SMA20(4h) ya bajo la EMA200): "
+                      "se ignora, no se opera",
+            "failed_step": 10,
+        }
 
     return True, {**base, "tipo": "SHORT_FIJO", "direccion": "short",
                   "patron": "P3_sma20_sobre_ema200_ema50_bajo"}
@@ -597,34 +612,36 @@ def resolver_direccion(info10: dict, rsi_15m, rsi_5m, precio_ref):
 # ----------------------------------------------------------------------
 def calculate_singularity(rsi6, rsi12, wr6, wr12, es_verde_1h: bool):
     """
-    S = ln(2k) - 1
-    a = |W%R6 - W%R12|
-    r = (RSI6 - RSI12)       si |W%R6| < 50
+    S = ln(2k) - 1                     (SINGULARIDAD)
+    a = |W%R6 - W%R12|                 (AMPLITUD del impulso)
+    r = (RSI6 - RSI12)       si |W%R6| < 50      (RIGIDEZ de la vela)
     r = 2 * (RSI6 - RSI12)   si |W%R6| > 50
-    k = a / r      si la vela del máximo en 1h es VERDE
+    k = a / r      si la vela del máximo en 1h es VERDE    (EXCENTRICIDAD)
     k = a / |r|    si es ROJA
+    Pasa si S > 0 (equivale a k > e/2 ~ 1.36).
     """
-    a = abs(wr6 - wr12)
+    amplitud = abs(wr6 - wr12)                      # a
     r_base = rsi6 - rsi12
-    r = 2 * r_base if abs(wr6) > 50 else r_base
+    rigidez = 2 * r_base if abs(wr6) > 50 else r_base   # r
 
-    if r == 0:
-        return None, {"reason": "r=0, no se puede calcular k"}
+    if rigidez == 0:
+        return None, {"reason": "rigidez r=0, no se puede calcular la excentricidad k"}
 
-    k = a / r if es_verde_1h else a / abs(r)
+    excentricidad = amplitud / rigidez if es_verde_1h else amplitud / abs(rigidez)   # k
 
-    if k <= 0:
-        return None, {"reason": f"k={k:.6f} <= 0, ln indefinido"}
+    if excentricidad <= 0:
+        return None, {"reason": f"excentricidad k={excentricidad:.6f} <= 0, ln indefinido",
+                      "k": excentricidad}
 
-    s = math.log(2 * k) - 1
-    return s, {"k": k, "s": s}
+    s = math.log(2 * excentricidad) - 1
+    return s, {"k": excentricidad, "s": s, "a": amplitud, "r": rigidez}
 
 
 def _check_singularidad(rsi6, rsi12, wr6, wr12, es_verde_1h: bool, tf_label: str, step_num: int):
     s, meta = calculate_singularity(rsi6, rsi12, wr6, wr12, es_verde_1h)
     passed = s is not None and s > 0
     reason = None if passed else f"[Paso {step_num}] Sin singularidad en {tf_label} (S={s}) {meta.get('reason', '')}".strip()
-    return passed, {"s": s, "reason": reason}
+    return passed, {"s": s, "k": meta.get("k"), "reason": reason}
 
 
 # ----------------------------------------------------------------------
@@ -694,8 +711,8 @@ async def get_max_notional_for_leverage(exchange, symbol: str, leverage: int, de
     return default
 
 
-def _get_available_balance(balance: dict) -> float:
-    """Margen TOTAL de la cuenta de futuros (libre + usado): la moneda con MAYOR saldo."""
+def _get_free_balance(balance: dict) -> float:
+    """Margen LIBRE de la cuenta de futuros (sin contar el usado en posiciones): la moneda con MAYOR saldo libre."""
     best = 0.0
     for currency in BALANCE_CURRENCY_CANDIDATES:
         entry = balance.get(currency)
@@ -703,14 +720,12 @@ def _get_available_balance(balance: dict) -> float:
             continue
 
         free = entry.get("free")
-        used = entry.get("used")
-
-        if free is not None or used is not None:
-            total = float(free or 0) + float(used or 0)
+        if free is not None:
+            libre = float(free)
         else:
-            total = float(entry.get("total") or 0)
+            libre = max(float(entry.get("total") or 0) - float(entry.get("used") or 0), 0.0)
 
-        best = max(best, total)
+        best = max(best, libre)
 
     return best
 
@@ -719,15 +734,18 @@ async def calculate_position_size(exchange, symbol: str, leverage: int,
                                   margin_fraction: float | None = None) -> float:
     """
     El MENOR entre el margen base y el margen máximo que permite el apalancamiento.
-    Margen base = `margin_fraction` del margen total de la cuenta
+    Margen base = `margin_fraction` del margen LIBRE de la cuenta (no del total)
     (por defecto, el de BINGX_LOW_RISK: 5% o 10%).
     """
     balance = await exchange.fetch_balance()
-    total_balance = _get_available_balance(balance)
+    free_balance = _get_free_balance(balance)
 
     if margin_fraction is None:
         margin_fraction = margin_fraction_normal()
-    margin_base = total_balance * margin_fraction
+    margin_base = free_balance * margin_fraction
+
+    log.info("%s [Margen] margen LIBRE=%.2f | fracción=%.0f%% | margen base=%.2f",
+             symbol, free_balance, margin_fraction * 100, margin_base)
 
     max_notional = await get_max_notional_for_leverage(exchange, symbol, leverage)
     max_margin_by_leverage = max_notional / leverage if leverage else max_notional
@@ -880,7 +898,8 @@ async def evaluate_symbol(exchange, symbol: str):
         rsi6_15, rsi12_15 = _get_rsi6_rsi12(df_15m, idx15)
         ok11, res11 = _check_singularidad(rsi6_15, rsi12_15, res7["wr6"], res7["wr12"], es_verde_1h, "15m", 11)
         if ok11:
-            log.info("%s aprobó [Paso 11]: singularidad positiva en 15m (S=%.6f)", symbol, res11["s"])
+            log.info("%s aprobó [Paso 11]: singularidad positiva en 15m (S=%.6f, excentricidad k=%.4f)",
+                     symbol, res11["s"], res11["k"])
             singularidad_15m = True
         else:
             log.info("%s no aprobó %s -> continúa al Paso 12 (5m)", symbol, res11["reason"])
@@ -892,7 +911,8 @@ async def evaluate_symbol(exchange, symbol: str):
             rsi6_5, rsi12_5 = _get_rsi6_rsi12(df_5m, idx5)
             ok12, res12 = _check_singularidad(rsi6_5, rsi12_5, res8["wr6"], res8["wr12"], es_verde_1h, "5m", 12)
             if ok12:
-                log.info("%s aprobó [Paso 12]: singularidad positiva en 5m (S=%.6f)", symbol, res12["s"])
+                log.info("%s aprobó [Paso 12]: singularidad positiva en 5m (S=%.6f, excentricidad k=%.4f)",
+                         symbol, res12["s"], res12["k"])
                 singularidad_5m = True
             else:
                 log.info("%s descartado en %s (ya falló también en Paso 11)", symbol, res12["reason"])
