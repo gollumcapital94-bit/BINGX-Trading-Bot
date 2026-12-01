@@ -1,5 +1,15 @@
 [
   {
+    "symbol": "BANANA/USDT:USDT",
+    "demo": true,
+    "entry_price": 2.664,
+    "status": "placed",
+    "threshold_pct": 4.553577377847217,
+    "trigger_price": 2.785,
+    "be_order_id": "2127810145349623808",
+    "since_ts": 1796134037000
+  },
+  {
     "symbol": "ENA/USDT:USDT",
     "demo": true,
     "entry_price": 0.10961,
@@ -8,15 +18,5 @@
     "trigger_price": 0.11598,
     "be_order_id": null,
     "since_ts": 1796131322000
-  },
-  {
-    "symbol": "BANANA/USDT:USDT",
-    "demo": true,
-    "entry_price": 2.664,
-    "status": "watching",
-    "threshold_pct": 4.553577377847217,
-    "trigger_price": 2.785,
-    "be_order_id": null,
-    "since_ts": 1796134037000
   }
 ]

@@ -1,21 +1,5 @@
 [
   {
-    "symbol": "ENA/USDT:USDT",
-    "demo": true,
-    "status": "filled",
-    "entry_type": "limit",
-    "order_id": "2127750335695949824",
-    "entry_price": 0.10961,
-    "max_high_5m": 0.11107,
-    "leverage": 20,
-    "amount": 45355.09,
-    "created_ts": 1796130186502,
-    "filled_ts": 1796131322000,
-    "tp_price": 0.11644,
-    "tp_distance_pct": null,
-    "tp_order_id": "adjunto"
-  },
-  {
     "symbol": "BANANA/USDT:USDT",
     "demo": true,
     "status": "filled",
@@ -28,6 +12,22 @@
     "created_ts": 1796133803366,
     "filled_ts": 1796134037000,
     "tp_price": 2.822,
+    "tp_distance_pct": null,
+    "tp_order_id": "adjunto"
+  },
+  {
+    "symbol": "ENA/USDT:USDT",
+    "demo": true,
+    "status": "filled",
+    "entry_type": "limit",
+    "order_id": "2127750335695949824",
+    "entry_price": 0.10961,
+    "max_high_5m": 0.11107,
+    "leverage": 20,
+    "amount": 45355.09,
+    "created_ts": 1796130186502,
+    "filled_ts": 1796131322000,
+    "tp_price": 0.11644,
     "tp_distance_pct": null,
     "tp_order_id": "adjunto"
   }
