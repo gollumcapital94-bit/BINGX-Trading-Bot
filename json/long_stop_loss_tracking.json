@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "symbol": "ENA/USDT:USDT",
+    "demo": true,
+    "entry_price": 0.10961,
+    "status": "watching",
+    "threshold_pct": 5.807618615686569,
+    "trigger_price": 0.11598,
+    "be_order_id": null,
+    "since_ts": 1796131322000
+  }
+]
