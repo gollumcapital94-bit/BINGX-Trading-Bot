@@ -10,16 +10,6 @@
     "since_ts": 1796131322000
   },
   {
-    "symbol": "NEAR/USDT:USDT",
-    "demo": true,
-    "entry_price": 3.297,
-    "status": "watching",
-    "threshold_pct": 5.010630948074548,
-    "trigger_price": 3.462,
-    "be_order_id": null,
-    "since_ts": 1796152558000
-  },
-  {
     "symbol": "ZEC/USDT:USDT",
     "demo": true,
     "entry_price": 860.71,
