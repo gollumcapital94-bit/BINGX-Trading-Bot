@@ -19,6 +19,11 @@ CAMBIOS (cierres que no avisaban):
      va después y tiene un presupuesto de tiempo (NOTIFY_MAX_SECONDS).
   4) Líneas [DIAGNÓSTICO] en el log con lo que devolvió BingX en cada paso.
   5) El estado se guarda al terminar la revisión de la cuenta.
+  6) ROI EN EL AVISO DE RESPALDO: en cada corrida se guarda una "foto" de las
+     posiciones abiertas (entrada, contratos, apalancamiento, margen) en
+     json/notify_state.json. Si una posición desaparece y el aviso sale por el
+     respaldo de ingresos, el ROI = neto / margen x 100 con esa foto. Si no hay
+     foto (se abrió y cerró entre dos corridas) el aviso dice "ROI: n/d".
 
 Variables de entorno:
     BINGX_API_KEY, BINGX_API_SECRET
@@ -213,6 +218,29 @@ def _f(value, default=0.0) -> float:
         return default
 
 
+def _margen_posicion(pos: dict) -> float:
+    """
+    Margen inicial de una posición abierta (de la lectura de fetch_positions).
+    Primero entrada x contratos / apalancamiento (misma fórmula que el aviso de
+    positionHistory); si no se puede, el margen que reporte BingX.
+    """
+    entry = _f(pos.get("entryPrice"))
+    contracts = abs(_f(pos.get("contracts")))
+    leverage = _f(pos.get("leverage"), 1.0) or 1.0
+    if entry and contracts:
+        return entry * contracts / leverage
+    for campo in ("initialMargin", "collateral"):
+        v = _f(pos.get(campo))
+        if v:
+            return abs(v)
+    info = pos.get("info") or {}
+    for campo in ("positionMargin", "isolatedMargin", "margin", "initialMargin"):
+        v = _f(info.get(campo))
+        if v:
+            return abs(v)
+    return 0.0
+
+
 def _format_message(pos: dict, demo: bool) -> tuple[str, float]:
     symbol = str(pos.get("symbol"))
     side = str(pos.get("positionSide") or "").upper()
@@ -258,14 +286,21 @@ def _format_liquidation(order: dict, demo: bool) -> str:
     return "\n".join(lineas)
 
 
-def _format_income_close(symbol: str, pnl: float, fees: float, last_ts: int, demo: bool) -> str:
-    """Aviso de respaldo (viene del historial de ingresos, no de positionHistory)."""
-    icon, title = ("🟢", "GANANCIA") if pnl + fees >= 0 else ("🔴", "PÉRDIDA")
+def _format_income_close(symbol: str, pnl: float, fees: float, last_ts: int, demo: bool,
+                         roi: float | None = None) -> str:
+    """
+    Aviso de respaldo (viene del historial de ingresos, no de positionHistory).
+    `roi` = neto / margen x 100 con la foto de la posición; None si no hay datos de margen.
+    """
+    neto = pnl + fees
+    icon, title = ("🟢", "GANANCIA") if neto >= 0 else ("🔴", "PÉRDIDA")
     cuenta = "DEMO" if demo else "REAL"
+    roi_txt = f"ROI: {roi:+.1f}%" if roi is not None else "ROI: n/d (sin datos de margen de la posición)"
     return (
         f"{icon} CIERRE ({title}) | {symbol} | {cuenta}\n"
+        f"{roi_txt}\n"
         f"PnL realizado: {pnl:+.2f} USDT | Comisiones: {fees:+.2f} USDT\n"
-        f"Neto: {pnl + fees:+.2f} USDT | Último movimiento: {_utc(last_ts)} UTC\n"
+        f"Neto: {neto:+.2f} USDT | Último movimiento: {_utc(last_ts)} UTC\n"
         f"(fuente: historial de ingresos; positionHistory no devolvió esta operación)"
     )
 
@@ -276,7 +311,7 @@ def _format_income_close(symbol: str, pnl: float, fees: float, last_ts: int, dem
 async def check_account(demo: bool, state: dict) -> None:
     key = "demo" if demo else "real"
     label = key.upper()
-    acc = state.setdefault(key, {"last_check_ms": None, "notified": [], "symbols": []})
+    acc = state.setdefault(key, {"last_check_ms": None, "notified": [], "symbols": [], "snapshot": {}})
     exchange = build_exchange(demo)
     try:
         await exchange.load_markets()
@@ -295,8 +330,10 @@ async def check_account(demo: bool, state: dict) -> None:
                  _utc(acc["last_check_ms"]) if acc.get("last_check_ms") else "nunca",
                  _utc(since_ms), first_run)
 
-        # --- Posiciones abiertas ahora ---
+        # --- Posiciones abiertas ahora (y foto para calcular el ROI del respaldo) ---
         open_ids, open_keys = set(), set()
+        snapshot_nuevo: dict = {}
+        posiciones_ok = False
         try:
             for pos in await exchange.fetch_positions():
                 if _f(pos.get("contracts")) != 0:
@@ -304,15 +341,38 @@ async def check_account(demo: bool, state: dict) -> None:
                     open_ids.add(mid)
                     lado = str((pos.get("info") or {}).get("positionSide") or pos.get("side") or "").upper()
                     open_keys.add((mid, lado))
+                    snapshot_nuevo[f"{mid}|{lado}"] = {
+                        "symbol": mid,
+                        "side": lado,
+                        "entry": _f(pos.get("entryPrice")),
+                        "contracts": abs(_f(pos.get("contracts"))),
+                        "leverage": _f(pos.get("leverage"), 1.0) or 1.0,
+                        "margin": _margen_posicion(pos),
+                        "ts": now_ms,
+                    }
+            posiciones_ok = True
         except Exception as exc:
             log.warning("[%s] No se pudieron leer las posiciones abiertas: %s", label, exc)
+
+        # Foto de la corrida anterior (para el ROI de las posiciones que acaban de cerrarse).
+        snapshot_prev: dict = dict(acc.get("snapshot") or {})
 
         if first_run:
             acc["last_check_ms"] = now_ms
             acc["init_ms"] = now_ms
             acc["symbols"] = sorted(open_ids)
+            if posiciones_ok:
+                acc["snapshot"] = snapshot_nuevo
             log.info("[%s] Primera corrida: estado inicializado, no se envían avisos viejos.", label)
             return
+
+        def _margen_cerrado(sym: str) -> float:
+            """Margen (de la foto anterior) de las posiciones de `sym` que ya no están abiertas."""
+            total = 0.0
+            for s in snapshot_prev.values():
+                if s.get("symbol") == sym and (sym, s.get("side")) not in open_keys:
+                    total += _f(s.get("margin"))
+            return total
 
         # --- Historial de ingresos: símbolos con actividad + red de seguridad ---
         income_rows: list[dict] = []
@@ -446,7 +506,18 @@ async def check_account(demo: bool, state: dict) -> None:
                 continue
             log.warning("[%s] [DIAGNÓSTICO] %s tiene PnL realizado en ingresos (%+.2f) pero positionHistory NO lo devolvió; "
                         "se avisa con el respaldo de ingresos.", label, sym, d["pnl"])
-            if send_telegram(_format_income_close(sym, d["pnl"], d["fees"], d["last_ts"], demo)):
+
+            # ROI = neto / margen de la posición (foto de la corrida anterior).
+            neto = d["pnl"] + d["fees"]
+            margen = _margen_cerrado(sym)
+            roi = (neto / margen * 100) if margen > 0 else None
+            if roi is None:
+                log.info("[%s] [DIAGNÓSTICO] %s: sin foto de margen para calcular el ROI (ROI n/d).", label, sym)
+            else:
+                log.info("[%s] [DIAGNÓSTICO] %s: ROI calculado con margen de la foto=%.2f USDT -> %+.1f%%",
+                         label, sym, margen, roi)
+
+            if send_telegram(_format_income_close(sym, d["pnl"], d["fees"], d["last_ts"], demo, roi)):
                 notified.append(iid)
                 nuevos += 1
             else:
@@ -454,6 +525,17 @@ async def check_account(demo: bool, state: dict) -> None:
 
         acc["notified"] = notified[-MAX_NOTIFIED_IDS:]
         acc["symbols"] = sorted(open_ids)
+
+        # Foto de posiciones abiertas para la próxima corrida. Si hubo errores (se reintenta),
+        # se conservan también las posiciones ya cerradas de la foto anterior (máx. 7 días).
+        if posiciones_ok:
+            snap_final = dict(snapshot_nuevo)
+            if hubo_error:
+                for k, s in snapshot_prev.items():
+                    if k not in snap_final and now_ms - int(_f(s.get("ts"))) < HISTORY_LOOKBACK_MS:
+                        snap_final[k] = s
+            acc["snapshot"] = snap_final
+
         if hubo_error:
             log.warning("[%s] Hubo errores; no se avanza la hora de revisión para reintentar.", label)
         else:
