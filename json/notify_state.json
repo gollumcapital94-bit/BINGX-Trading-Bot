@@ -5,11 +5,13 @@
     "symbols": []
   },
   "demo": {
-    "last_check_ms": 1796130036361,
+    "last_check_ms": 1796133636088,
     "notified": [
       "I:RUNE-USDT:1795738740000",
       "F:2126512231081316352"
     ],
-    "symbols": []
+    "symbols": [
+      "ENA-USDT"
+    ]
   }
 }
