@@ -1,28 +1,34 @@
 """
 Bot de trading para BingX (SHORT y LONG)
 ----------------------------------------
-PASO 1  -> Gestión de posiciones abiertas:
+PASO 1  -> Gestión de posiciones abiertas (SOLO desde el disparador EXTERNO, cronjob.org;
+           ya no existe el cron interno de GitHub):
              SHORT: la entrada va SIN Take Profit adjunto. Al primer toque de
                     SMA20(1h) se coloca el Take Profit (LÍMITE) en la EMA200(1h).
-                    toque de EMA50(1h) -> Stop Loss en break even.
+                    Toque de EMA50(1h) -> ZONA DE BREAK EVEN: NO se coloca ningún
+                    Stop Loss; la operación se marca "RIESGO ELIMINADO" (un solo
+                    aviso a Telegram) y deja de contar como operación en riesgo.
              LONG : la entrada ya lleva un Take Profit ADJUNTO (entrada +
-                    distancia entrada->EMA200(1h)). Break even cuando el precio
-                    sube desde la entrada la distancia entrada->EMA50(1h).
+                    distancia entrada->EMA200(1h)). ZONA DE BREAK EVEN cuando el
+                    precio sube desde la entrada la distancia entrada->EMA50(1h):
+                    tampoco se coloca Stop Loss; se marca "RIESGO ELIMINADO" igual.
                     Orden límite sin llenar que rompe el máximo -> se cancela.
-           TAKE PROFIT = ORDEN LÍMITE (TAKE_PROFIT con precio = gatillo), igual
-           que el break even: sin slippage. En el LONG, si BingX rechaza el TP
-           adjunto como límite, se reintenta con TP adjunto a mercado y, en
-           último caso, sin TP.
+           Las posiciones se quedan abiertas hasta que cierre el Take Profit o
+           se liquiden (no hay stop de break even en BingX).
+           TAKE PROFIT = ORDEN LÍMITE (TAKE_PROFIT con precio = gatillo): sin
+           slippage. En el LONG, si BingX rechaza el TP adjunto como límite, se
+           reintenta con TP adjunto a mercado y, en último caso, sin TP.
            VELAS DE LA GESTIÓN: BingX entrega como máximo ~1000 velas por llamada,
            así que la gestión (SHORT y LONG) PAGINA igual que el escáner
            (strat_short._fetch_ohlcv_paginated) y lee del mercado REAL.
 PASOS 2-14 -> Escáner de nuevas entradas con strategy.py.
            Margen (TODAS las entradas, SHORT y LONG): BINGX_LOW_RISK=true
-           -> 5% de la cuenta, false -> 10%.
+           -> 5% del MARGEN LIBRE, false -> 10% del MARGEN LIBRE.
            LÍMITE DE RIESGO: como máximo MAX_OPERACIONES_EN_RIESGO (3) operaciones
            "en riesgo" a la vez (SHORT + LONG juntos). Una operación deja de estar
-           en riesgo cuando ya tiene su break even colocado. Las entradas pendientes
-           (límite LONG sin llenar / STOP-limit SHORT sin activar) cuentan como en riesgo.
+           en riesgo cuando llega a su zona de break even (RIESGO ELIMINADO).
+           Las entradas pendientes (límite LONG sin llenar / STOP-limit SHORT sin
+           activar) cuentan como en riesgo.
            Si hay más señales que cupos, se abren en el orden en que salen del escáner.
 PASO 15 -> BARRIDO DE BALANCE (solo mercado real, solo disparador externo).
            Tope: 10,000 USDT.
@@ -37,7 +43,8 @@ el escáner y registra [DIAGNÓSTICO] cuando falla una llamada de escritura.
 Variables de entorno:
     BINGX_API_KEY, BINGX_API_SECRET,
     BINGX_DEMO_SHORT, BINGX_DEMO_LONG,
-    BINGX_LOW_RISK   (true = 5% | false = 10%; por defecto true)
+    BINGX_LOW_RISK        (true = 5% | false = 10% del margen libre; por defecto true)
+    RUN_GESTION_EXTERNA   (true = gestiona TP del SHORT y zona de break even; lo pone el workflow)
 
 Dependencias: ccxt, pandas, numpy (ver utils/requirements.txt)
 """
@@ -63,7 +70,7 @@ logging.basicConfig(
 log = logging.getLogger("bingx_bot")
 
 # ----------------------------------------------------------------------
-# Configuración PASO 1 (gestión de TP/SL)
+# Configuración PASO 1 (gestión de TP / zona de break even)
 # ----------------------------------------------------------------------
 TIMEFRAME_TP = "1h"
 SMA_TP_TRIGGER = 20   # toque de esta SMA(1h) dispara la colocación del TP del SHORT
@@ -77,7 +84,7 @@ MIN_CANDLES_TP = 1200
 
 CLOSED_ORDER_STATES = ("canceled", "cancelled", "expired", "rejected")
 
-# Máximo de operaciones EN RIESGO (sin break even) a la vez, SHORT + LONG juntos.
+# Máximo de operaciones EN RIESGO (sin riesgo eliminado) a la vez, SHORT + LONG juntos.
 MAX_OPERACIONES_EN_RIESGO = 3
 
 
@@ -198,18 +205,24 @@ async def get_usdt_futures_symbols(market_exchange: "ccxt.bingx") -> list[str]:
 
 # ----------------------------------------------------------------------
 # REGISTROS JSON
-#   protective_orders.json         -> TP / break even del SHORT (anti-duplicados)
-#       kind "TP_ATTACHED": (ya no se crea para SHORT; se mantiene por compatibilidad
-#                           con registros antiguos)
-#       kind "TP" / "BE"  : órdenes colocadas por el Paso 1
+#   protective_orders.json         -> TP y riesgo eliminado del SHORT (anti-duplicados)
+#       kind "TP_ATTACHED"      : (ya no se crea para SHORT; se mantiene por compatibilidad
+#                                 con registros antiguos)
+#       kind "TP"               : orden de Take Profit colocada por el Paso 1
+#       kind "BE"               : (ya no se crea; registros antiguos de stop de break even)
+#       kind "RIESGO_ELIMINADO" : el SHORT llegó a la zona de break even (sin orden en BingX)
 #   long_take_profit_tracking.json -> seguimiento de la entrada y el TP del LONG
-#   long_stop_loss_tracking.json   -> seguimiento del break even del LONG
+#   long_stop_loss_tracking.json   -> seguimiento de la zona de break even del LONG
+#       status "watching" | "riesgo_eliminado" | "placed" (antiguo, stop ya colocado)
 # ----------------------------------------------------------------------
 JSON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "json")
 PROTECTORS_FILE = os.path.join(JSON_DIR, "protective_orders.json")
 LONG_TP_FILE = os.path.join(JSON_DIR, "long_take_profit_tracking.json")
 LONG_SL_FILE = os.path.join(JSON_DIR, "long_stop_loss_tracking.json")
 JSON_FILES = (PROTECTORS_FILE, LONG_TP_FILE, LONG_SL_FILE)
+
+# Estados del seguimiento LONG (long_stop_loss_tracking.json) que significan "ya no está en riesgo".
+LONG_ESTADOS_SIN_RIESGO = ("placed", "riesgo_eliminado")
 
 
 def _es_sandbox(exchange: "ccxt.bingx") -> bool:
@@ -318,6 +331,7 @@ async def limpiar_protectores_sin_posicion(exchange: "ccxt.bingx", symbols_abier
     """
     Borra los registros de los símbolos cuyo SHORT ya no está abierto, salvo los
     TP_ATTACHED cuya entrada (STOP-limit) todavía está pendiente de llenarse.
+    (Incluye los RIESGO_ELIMINADO: al cerrarse la posición se limpian.)
     """
     demo = _es_sandbox(exchange)
     try:
@@ -612,7 +626,7 @@ async def _cancelar_tp_abiertos(exchange: "ccxt.bingx", symbol: str, position_si
 
 async def _proteccion_existente(exchange: "ccxt.bingx", symbol: str, kind: str, raw_order_type: str):
     """
-    Decide si YA hay un TP (kind="TP") o un break even (kind="BE") para el SHORT.
+    Decide si YA hay un TP (kind="TP") para el SHORT.
     True (ya existe), False (no existe: crear) o None (no se pudo verificar).
     """
     nombre = "Take Profit" if kind == "TP" else "Stop Loss en break even"
@@ -685,58 +699,56 @@ async def set_take_profit(exchange: "ccxt.bingx", position: dict, tp_price: floa
         return False
 
 
-async def set_stop_loss_breakeven(exchange: "ccxt.bingx", position: dict,
-                                  motivo: str = "toque de EMA50(1h)") -> bool:
-    """Devuelve True si el SL quedó colocado (o ya existía), False si falló."""
+async def marcar_riesgo_eliminado_short(exchange: "ccxt.bingx", position: dict, detalle_toque: str = "") -> bool:
+    """
+    SHORT en zona de break even: NO se coloca Stop Loss. Se registra "RIESGO_ELIMINADO" en
+    json/protective_orders.json (la operación deja de contar en el límite de riesgo) y se
+    avisa UNA sola vez. Devuelve True si quedó marcada (o ya lo estaba).
+    """
     symbol = position["symbol"]
-    amount = abs(float(position.get("contracts") or 0))
-    entry_price = position.get("entryPrice")
+    demo = _es_sandbox(exchange)
 
-    if amount <= 0:
-        log.warning("Cantidad de contratos inválida para %s, se omite Stop Loss.", symbol)
-        return False
-
-    if entry_price is None:
-        log.warning("%s: no se pudo obtener el precio de entrada, se omite el Stop Loss en break even.", symbol)
-        return False
-
-    existente = await _proteccion_existente(exchange, symbol, "BE", "STOP")
-    if existente is not False:
-        return existente is True
-
-    sl_params = {
-        "stopPrice": float(entry_price),
-        "positionSide": "SHORT",
-        "workingType": "CONTRACT_PRICE",
-    }
-    try:
-        sl_order = await exchange.create_order(
-            symbol, "STOP", "buy", amount, float(entry_price), sl_params,
-        )
-        log.info(
-            "Stop Loss en break even EXACTO colocado (gatillo: %s): "
-            "%s | SHORT | SL=%.6f (límite, sin slippage) | orden_id=%s",
-            motivo, symbol, float(entry_price), sl_order.get("id"),
-        )
-        _registrar_protector(exchange, symbol, "BE", sl_order.get("id"))
+    if _buscar_protector(symbol, "RIESGO_ELIMINADO", demo):
+        log.info("%s: el riesgo del SHORT ya estaba eliminado (zona de break even alcanzada antes); no se repite el aviso.", symbol)
         return True
-    except Exception as exc:
-        log.error("Error colocando Stop Loss (break even) para %s: %s", symbol, exc)
-        return False
+
+    entry_price = position.get("entryPrice")
+    try:
+        entry_txt = f"{float(entry_price):.8f}"
+    except (TypeError, ValueError):
+        entry_txt = "n/d"
+
+    _registrar_protector(
+        exchange, symbol, "RIESGO_ELIMINADO", "sin_orden",
+        {"entry_price": entry_price, "detalle": detalle_toque},
+    )
+    log.info(
+        "RIESGO ELIMINADO (zona de break even): %s | SHORT | %s | precio del stop loss (entrada)=%s | "
+        "NO se coloca stop loss: la operación sigue abierta hasta su Take Profit o liquidación | "
+        "ya no cuenta como operación en riesgo",
+        symbol, detalle_toque or "llegó a la zona de break even", entry_txt,
+    )
+    return True
 
 
-async def process_position_tp(exchange: "ccxt.bingx", position: dict, run_stop_loss_check: bool = True,
+async def process_position_tp(exchange: "ccxt.bingx", position: dict, run_gestion_externa: bool = True,
                               market_exchange: "ccxt.bingx | None" = None) -> None:
     """
-    PASO 1 (SHORT):
+    PASO 1 (SHORT), solo desde el disparador externo (`run_gestion_externa`):
       - Toque de SMA20(1h) -> Take Profit LÍMITE en la EMA200(1h) actual.
-      - Toque de EMA50(1h) -> Stop Loss en break even (solo si `run_stop_loss_check`).
+      - Toque de EMA50(1h) -> ZONA DE BREAK EVEN: se marca RIESGO ELIMINADO (sin orden en BingX).
       (Si existiera un registro antiguo de TP adjunto, se conserva su lógica de reemplazo.)
     Las velas se leen del mercado REAL y PAGINADAS (BingX da ~1000 por llamada).
     """
     symbol = position["symbol"]
     if position.get("side") != "short":
         log.info("%s: posición no-SHORT (%s), se omite el Paso 1 (SHORT).", symbol, position.get("side"))
+        return
+    if not run_gestion_externa:
+        log.info(
+            "%s: gestión del SHORT (TP y zona de break even) omitida -- esta corrida no vino del "
+            "disparador externo de cronjob.org (RUN_GESTION_EXTERNA=false).", symbol,
+        )
         return
     try:
         ohlcv = await strat_short._fetch_ohlcv_paginated(
@@ -745,7 +757,7 @@ async def process_position_tp(exchange: "ccxt.bingx", position: dict, run_stop_l
 
         closed = ohlcv[:-1]
         if len(closed) < MIN_CANDLES_TP:
-            log.warning("Datos insuficientes de OHLCV para %s (%d velas), se omite (TP/SL).", symbol, len(closed))
+            log.warning("Datos insuficientes de OHLCV para %s (%d velas), se omite (TP / zona de break even).", symbol, len(closed))
             return
 
         closes = [c[4] for c in closed]
@@ -765,7 +777,7 @@ async def process_position_tp(exchange: "ccxt.bingx", position: dict, run_stop_l
         demo = _es_sandbox(exchange)
         adjunto = _buscar_protector(symbol, "TP_ATTACHED", demo)
 
-        # ---- Gatillo 1: toque de SMA20(1h) ----
+        # ---- Gatillo 1: toque de SMA20(1h) -> Take Profit ----
         if adjunto and adjunto.get("replaced"):
             log.info("%s: el TP adjunto ya fue reemplazado tras el toque de SMA20(1h); no se repite.", symbol)
 
@@ -815,51 +827,46 @@ async def process_position_tp(exchange: "ccxt.bingx", position: dict, run_stop_l
                     symbol, float(sma20_series.iloc[-1]),
                 )
 
-        # ---- Gatillo 2: toque de EMA50(1h) -> Stop Loss en break even ----
-        if not run_stop_loss_check:
+        # ---- Gatillo 2: toque de EMA50(1h) -> zona de break even -> RIESGO ELIMINADO (sin orden) ----
+        touched_ema50_idx = _find_first_ema_touch(
+            search_highs, search_lows,
+            ema50_series.iloc[search_start_idx:].reset_index(drop=True),
+        )
+        if touched_ema50_idx is not None:
+            touch_idx_full = search_start_idx + touched_ema50_idx
+            touch_ts = int(closed[touch_idx_full][0])
+            hora = pd.to_datetime(touch_ts, unit="ms", utc=True).strftime("%Y-%m-%d %H:%M")
+            ema50_touch = float(ema50_series.iloc[touch_idx_full])
             log.info(
-                "%s: chequeo de Stop Loss (toque de EMA50(1h)) omitido -- esta corrida no vino del "
-                "disparador externo de cronjob.org (RUN_STOP_LOSS_CHECK=false).",
-                symbol,
+                "%s tocó EMA50(1h) en la vela ts=%d (%s UTC) [EMA50 en ese momento=%.6f]. "
+                "Zona de break even: verificando/marcando riesgo eliminado...",
+                symbol, touch_ts, hora, ema50_touch,
             )
+            detalle = f"tocó EMA50(1h) en {hora} UTC (EMA50={ema50_touch:.6f}) = zona de break even"
+            await marcar_riesgo_eliminado_short(exchange, position, detalle_toque=detalle)
         else:
-            touched_ema50_idx = _find_first_ema_touch(
-                search_highs, search_lows,
-                ema50_series.iloc[search_start_idx:].reset_index(drop=True),
+            log.info(
+                "%s aún no ha tocado la EMA50(1h) en el historial revisado [EMA50 actual=%.6f]",
+                symbol, float(ema50_series.iloc[-1]),
             )
-            if touched_ema50_idx is not None:
-                touch_idx_full = search_start_idx + touched_ema50_idx
-                touch_ts = int(closed[touch_idx_full][0])
-                log.info(
-                    "%s tocó EMA50(1h) en la vela ts=%d (%s UTC) [EMA50 en ese momento=%.6f]. "
-                    "Verificando/colocando Stop Loss en break even...",
-                    symbol, touch_ts, pd.to_datetime(touch_ts, unit="ms", utc=True),
-                    float(ema50_series.iloc[touch_idx_full]),
-                )
-                await set_stop_loss_breakeven(exchange, position)
-            else:
-                log.info(
-                    "%s aún no ha tocado la EMA50(1h) en el historial revisado [EMA50 actual=%.6f]",
-                    symbol, float(ema50_series.iloc[-1]),
-                )
 
     except Exception as exc:
-        log.error("Error procesando TP/SL de %s: %s", symbol, exc)
+        log.error("Error procesando TP / zona de break even de %s: %s", symbol, exc)
 
 
-async def run_paso1_gestion_tp(exchange: "ccxt.bingx", allowed_symbols: set[str], run_stop_loss_check: bool = True,
+async def run_paso1_gestion_tp(exchange: "ccxt.bingx", allowed_symbols: set[str], run_gestion_externa: bool = True,
                                market_exchange: "ccxt.bingx | None" = None) -> None:
     open_positions = await get_open_positions(exchange, allowed_symbols, side="short")
     if not open_positions:
         log.info("[Paso 1][SHORT] No hay posiciones SHORT abiertas en pares de futuros USDT.")
         return
     await asyncio.gather(*[
-        process_position_tp(exchange, pos, run_stop_loss_check, market_exchange) for pos in open_positions
+        process_position_tp(exchange, pos, run_gestion_externa, market_exchange) for pos in open_positions
     ])
 
 
 # ----------------------------------------------------------------------
-# PASO 1 (LONG): seguimiento de la entrada, Take Profit y break even
+# PASO 1 (LONG): seguimiento de la entrada, Take Profit y zona de break even
 # ----------------------------------------------------------------------
 async def _emas_1h(market_exchange: "ccxt.bingx", symbol: str):
     """(EMA50(1h), EMA200(1h)) de la última vela cerrada, o None si faltan velas. Velas PAGINADAS."""
@@ -921,7 +928,7 @@ async def _long_revisar_pendiente(exchange: "ccxt.bingx", market_exchange: "ccxt
         rec["entry_price"] = float(entry)
         rec["filled_ts"] = int(order.get("lastTradeTimestamp") or order.get("timestamp") or exchange.milliseconds())
         _track_upsert(LONG_TP_FILE, rec)
-        log.info("%s [LONG]: la orden límite se llenó (entrada=%.8f). Pasa a gestión de TP/break even.", symbol, rec["entry_price"])
+        log.info("%s [LONG]: la orden límite se llenó (entrada=%.8f). Pasa a gestión de TP / zona de break even.", symbol, rec["entry_price"])
         return rec
 
     if estado in CLOSED_ORDER_STATES:
@@ -958,7 +965,7 @@ async def _long_revisar_pendiente(exchange: "ccxt.bingx", market_exchange: "ccxt
 
 
 async def _long_gestionar_abierta(exchange: "ccxt.bingx", market_exchange: "ccxt.bingx", rec: dict,
-                                  position: dict | None, demo: bool, run_stop_loss_check: bool) -> None:
+                                  position: dict | None, demo: bool, run_gestion_externa: bool) -> None:
     symbol = rec["symbol"]
 
     if position is None:
@@ -992,8 +999,11 @@ async def _long_gestionar_abierta(exchange: "ccxt.bingx", market_exchange: "ccxt
         log.info("%s [LONG]: el Take Profit registrado (%s) ya no está vigente; se recreará.", symbol, rec["tp_order_id"])
         rec["tp_order_id"] = None
 
-    if sl_rec.get("be_order_id") and not await _orden_vigente(exchange, symbol, sl_rec["be_order_id"]):
-        log.info("%s [LONG]: el break even registrado (%s) ya no está vigente; se recreará.", symbol, sl_rec["be_order_id"])
+    # Registro antiguo de un stop de break even ya colocado que dejó de estar vigente: se vuelve a vigilar la zona.
+    if sl_rec.get("be_order_id") and sl_rec.get("status") == "placed" \
+            and not await _orden_vigente(exchange, symbol, sl_rec["be_order_id"]):
+        log.info("%s [LONG]: el stop de break even antiguo (%s) ya no está vigente; se vuelve a vigilar la zona de break even.",
+                 symbol, sl_rec["be_order_id"])
         sl_rec["be_order_id"] = None
         sl_rec["status"] = "watching"
 
@@ -1036,17 +1046,18 @@ async def _long_gestionar_abierta(exchange: "ccxt.bingx", market_exchange: "ccxt
             if needs_threshold:
                 dist_be = (entry - ema50) / entry * 100
                 if dist_be <= 0:
-                    log.warning("%s [LONG]: la EMA50(1h)=%.8f está sobre la entrada=%.8f; umbral de break even no calculable (se reintenta).",
+                    log.warning("%s [LONG]: la EMA50(1h)=%.8f está sobre la entrada=%.8f; umbral de la zona de break even no calculable (se reintenta).",
                                 symbol, ema50, entry)
                 else:
                     sl_rec["threshold_pct"] = dist_be
                     sl_rec["trigger_price"] = _px(exchange, symbol, entry * (1 + dist_be / 100))
-                    log.info("%s [LONG]: break even se activará al subir %.3f%% desde la entrada (precio gatillo=%.8f).",
+                    log.info("%s [LONG]: la zona de break even se alcanzará al subir %.3f%% desde la entrada (precio gatillo=%.8f).",
                              symbol, dist_be, sl_rec["trigger_price"])
 
+    # ---- Zona de break even (LONG): NO se coloca stop; se marca RIESGO ELIMINADO ----
     if sl_rec.get("status") == "watching" and sl_rec.get("threshold_pct") is not None:
-        if not run_stop_loss_check:
-            log.info("%s [LONG]: chequeo de break even omitido (RUN_STOP_LOSS_CHECK=false en esta corrida).", symbol)
+        if not run_gestion_externa:
+            log.info("%s [LONG]: chequeo de la zona de break even omitido (RUN_GESTION_EXTERNA=false en esta corrida).", symbol)
         else:
             try:
                 since = int(sl_rec.get("since_ts") or rec.get("filled_ts") or rec.get("created_ts") or 0)
@@ -1054,40 +1065,27 @@ async def _long_gestionar_abierta(exchange: "ccxt.bingx", market_exchange: "ccxt
                 max_high = max((float(c[2]) for c in ohlcv), default=0.0)
                 trigger = float(sl_rec["trigger_price"])
                 if max_high >= trigger:
-                    ticker = await market_exchange.fetch_ticker(symbol)
-                    last = float(ticker.get("last") or 0)
-                    if last <= entry:
-                        log.warning("%s [LONG]: el precio ya superó el gatillo (máx=%.8f) pero hoy está en/bajo la entrada (%.8f); "
-                                    "no se puede colocar el break even.", symbol, last, entry)
-                    else:
-                        existe = await _symbol_has_open_order(exchange, symbol, "STOP", "LONG", close_side="SELL")
-                        if existe is True:
-                            sl_rec["status"] = "placed"
-                            log.info("%s [LONG]: ya existe un Stop Loss en break even abierto; se omite (evita duplicados).", symbol)
-                        elif existe is False:
-                            be_price = _px(exchange, symbol, entry)
-                            be_order = await exchange.create_order(
-                                symbol, "STOP", "sell", amount, be_price,
-                                {"stopPrice": be_price, "positionSide": "LONG", "workingType": "CONTRACT_PRICE"},
-                            )
-                            sl_rec["status"] = "placed"
-                            sl_rec["be_order_id"] = str(be_order.get("id"))
-                            log.info(
-                                "Stop Loss en break even EXACTO colocado (LONG, subió %.3f%% desde la entrada): "
-                                "%s | SL=%.8f (límite, sin slippage) | orden_id=%s",
-                                sl_rec["threshold_pct"], symbol, be_price, sl_rec["be_order_id"],
-                            )
+                    be_price = _px(exchange, symbol, entry)
+                    sl_rec["status"] = "riesgo_eliminado"
+                    sl_rec["riesgo_eliminado_ts"] = int(exchange.milliseconds())
+                    log.info(
+                        "RIESGO ELIMINADO (zona de break even): %s | LONG | el precio subió %.3f%% desde la entrada "
+                        "(gatillo=%.8f, máximo 1h=%.8f) | precio del stop loss (entrada)=%.8f | "
+                        "NO se coloca stop loss: la operación sigue abierta hasta su Take Profit o liquidación | "
+                        "ya no cuenta como operación en riesgo",
+                        symbol, float(sl_rec["threshold_pct"]), trigger, max_high, be_price,
+                    )
                 else:
-                    log.info("%s [LONG]: aún no llega al gatillo de break even (máx 1h=%.8f < %.8f).", symbol, max_high, trigger)
+                    log.info("%s [LONG]: aún no llega a la zona de break even (máx 1h=%.8f < %.8f).", symbol, max_high, trigger)
             except Exception as exc:
-                log.error("Error colocando break even LONG para %s: %s", symbol, exc)
+                log.error("Error evaluando la zona de break even LONG para %s: %s", symbol, exc)
 
     _track_upsert(LONG_TP_FILE, rec)
     _track_upsert(LONG_SL_FILE, sl_rec)
 
 
 async def _long_gestionar(exchange: "ccxt.bingx", market_exchange: "ccxt.bingx", rec: dict,
-                          position: dict | None, demo: bool, run_stop_loss_check: bool) -> None:
+                          position: dict | None, demo: bool, run_gestion_externa: bool) -> None:
     symbol = rec.get("symbol")
     try:
         if rec.get("status") == "pending":
@@ -1101,13 +1099,13 @@ async def _long_gestionar(exchange: "ccxt.bingx", market_exchange: "ccxt.bingx",
                 except Exception as exc:
                     log.warning("%s [LONG]: no se pudo releer la posición (%s); se revisa en la próxima corrida.", symbol, exc)
                     return
-        await _long_gestionar_abierta(exchange, market_exchange, rec, position, demo, run_stop_loss_check)
+        await _long_gestionar_abierta(exchange, market_exchange, rec, position, demo, run_gestion_externa)
     except Exception as exc:
         log.error("Error gestionando el LONG de %s: %s", symbol, exc)
 
 
 async def run_long_management(exchange: "ccxt.bingx", market_exchange: "ccxt.bingx",
-                              allowed_symbols: set[str], run_stop_loss_check: bool = True) -> None:
+                              allowed_symbols: set[str], run_gestion_externa: bool = True) -> None:
     demo = _es_sandbox(exchange)
     records = [r for r in _load_json_list(LONG_TP_FILE) if bool(r.get("demo")) == demo]
     if not records:
@@ -1123,24 +1121,33 @@ async def run_long_management(exchange: "ccxt.bingx", market_exchange: "ccxt.bin
 
     log.info("[Paso 1][LONG] Operaciones LONG en seguimiento: %d", len(records))
     await asyncio.gather(*[
-        _long_gestionar(exchange, market_exchange, rec, by_symbol.get(rec["symbol"]), demo, run_stop_loss_check)
+        _long_gestionar(exchange, market_exchange, rec, by_symbol.get(rec["symbol"]), demo, run_gestion_externa)
         for rec in records
     ])
 
 
 # ----------------------------------------------------------------------
 # LÍMITE DE OPERACIONES EN RIESGO (SHORT + LONG juntos)
-#   En riesgo = operación SIN break even colocado. Cuentan también las entradas
-#   pendientes (límite LONG sin llenar, STOP-limit SHORT sin activar).
+#   En riesgo = operación que NO ha llegado a su zona de break even (sin RIESGO
+#   ELIMINADO). Cuentan también las entradas pendientes (límite LONG sin llenar,
+#   STOP-limit SHORT sin activar).
 # ----------------------------------------------------------------------
 async def _short_tiene_be(exchange: "ccxt.bingx", symbol: str):
-    """True si el SHORT ya tiene su break even; False si no; None si no se pudo verificar."""
+    """
+    True si el SHORT ya no está en riesgo (riesgo eliminado, o un stop de break even antiguo
+    todavía vigente); False si sigue en riesgo; None si no se pudo verificar.
+    """
+    demo = _es_sandbox(exchange)
+    if _buscar_protector(symbol, "RIESGO_ELIMINADO", demo):
+        return True
+
+    # Compatibilidad con operaciones antiguas que ya tenían su stop de break even colocado.
     abierta = await _symbol_has_open_order(exchange, symbol, "STOP", "SHORT", close_side="BUY")
     if abierta is None:
         return None
     if abierta:
         return True
-    registro = _buscar_protector(symbol, "BE", _es_sandbox(exchange))
+    registro = _buscar_protector(symbol, "BE", demo)
     if registro:
         return await _orden_vigente(exchange, symbol, registro.get("order_id"))
     return False
@@ -1150,12 +1157,12 @@ async def contar_operaciones_en_riesgo(exchange_short: "ccxt.bingx", exchange_lo
                                        allowed_symbols: set[str]):
     """
     Devuelve la lista de operaciones en riesgo (textos), o None si no se pudo contar.
-    Ante la duda (no se pudo verificar el break even de un SHORT) cuenta la operación como en riesgo.
+    Ante la duda (no se pudo verificar el estado de un SHORT) cuenta la operación como en riesgo.
     """
     try:
         en_riesgo: list[str] = []
 
-        # --- SHORT: posiciones abiertas sin break even ---
+        # --- SHORT: posiciones abiertas sin riesgo eliminado ---
         short_positions = await get_open_positions(exchange_short, allowed_symbols, side="short")
         symbols_short = set()
         for pos in short_positions:
@@ -1183,13 +1190,13 @@ async def contar_operaciones_en_riesgo(exchange_short: "ccxt.bingx", exchange_lo
                 "para contar entradas pendientes; se cuentan solo las posiciones abiertas (%s).", exc,
             )
 
-        # --- LONG: posiciones abiertas + entradas pendientes en seguimiento, sin break even ---
+        # --- LONG: posiciones abiertas + entradas pendientes en seguimiento, sin riesgo eliminado ---
         demo_long = _es_sandbox(exchange_long)
         long_positions = await get_open_positions(exchange_long, allowed_symbols, side="long")
         symbols_long = {p["symbol"] for p in long_positions} | _symbols_long_en_seguimiento(demo_long)
         for symbol in sorted(symbols_long):
             sl_rec = _track_find(LONG_SL_FILE, symbol, demo_long)
-            if not (sl_rec and sl_rec.get("status") == "placed"):
+            if not (sl_rec and sl_rec.get("status") in LONG_ESTADOS_SIN_RIESGO):
                 en_riesgo.append(f"{symbol} LONG")
 
         return en_riesgo
@@ -1444,13 +1451,13 @@ def _nota_entrada(plan: dict) -> str:
 
 # ----------------------------------------------------------------------
 # GESTIÓN DE RIESGO (TODAS las entradas, SHORT y LONG):
-#   BINGX_LOW_RISK=true  -> 5% de la cuenta
-#   BINGX_LOW_RISK=false -> 10% de la cuenta
+#   BINGX_LOW_RISK=true  -> 5% del MARGEN LIBRE
+#   BINGX_LOW_RISK=false -> 10% del MARGEN LIBRE
 # ----------------------------------------------------------------------
 def _fraccion_margen() -> tuple[float, str]:
     if strat_short.LOW_RISK:
-        return strat_short.MARGIN_PCT_REDUCED, f"{strat_short.MARGIN_PCT_REDUCED * 100:.0f}% de la cuenta (BINGX_LOW_RISK=true)"
-    return strat_short.MARGIN_PCT_OF_ACCOUNT, f"{strat_short.MARGIN_PCT_OF_ACCOUNT * 100:.0f}% de la cuenta (BINGX_LOW_RISK=false)"
+        return strat_short.MARGIN_PCT_REDUCED, f"{strat_short.MARGIN_PCT_REDUCED * 100:.0f}% del margen libre (BINGX_LOW_RISK=true)"
+    return strat_short.MARGIN_PCT_OF_ACCOUNT, f"{strat_short.MARGIN_PCT_OF_ACCOUNT * 100:.0f}% del margen libre (BINGX_LOW_RISK=false)"
 
 
 def _registrar_entrada_long(exchange: "ccxt.bingx", plan: dict, order: dict, touched: bool,
@@ -1487,10 +1494,10 @@ async def execute_entry(exchange: "ccxt.bingx", plan: dict) -> bool:
     Paso 13 (apalancamiento y margen) + Paso 14 (ejecución), SHORT o LONG
     según plan["direccion"]. Devuelve True si la orden de entrada quedó colocada.
       SHORT: SIN TP adjunto. precio <= SMA20(5m) -> mercado; si no, STOP-limit en la SMA20(5m).
-             El Take Profit lo coloca el Paso 1 al tocar la SMA20(1h).
+             El Take Profit lo coloca el Paso 1 (cron externo) al tocar la SMA20(1h).
       LONG : con Take Profit ADJUNTO (límite). precio <= SMA20(5m) -> mercado;
              si no, orden LÍMITE en la SMA20(5m).
-    Margen (todas las entradas): BINGX_LOW_RISK (5% / 10%).
+    Margen (todas las entradas): BINGX_LOW_RISK (5% / 10% del margen LIBRE).
     """
     symbol = plan["symbol"]
     direccion = plan.get("direccion", "short")
@@ -1563,7 +1570,7 @@ async def execute_entry(exchange: "ccxt.bingx", plan: dict) -> bool:
             log.error("%s: no se pudo configurar el apalancamiento en BingX, se omite la entrada.", symbol)
             return False
 
-        # Margen: BINGX_LOW_RISK (5% / 10%) para TODAS las entradas.
+        # Margen: BINGX_LOW_RISK (5% / 10% del margen LIBRE) para TODAS las entradas.
         margin_fraction, margen_motivo = _fraccion_margen()
         plan["margen_nota"] = f"margen {margen_motivo}"
         margin_usdt = await strat_short.calculate_position_size(exchange, symbol, leverage, margin_fraction)
@@ -1682,7 +1689,7 @@ async def run_pasos_2_a_14_entradas(
 ) -> None:
     """
     Escanea los pares permitidos y abre SHORT (en `exchange_short`) o LONG (en `exchange_long`),
-    respetando el máximo de MAX_OPERACIONES_EN_RIESGO operaciones en riesgo (sin break even).
+    respetando el máximo de MAX_OPERACIONES_EN_RIESGO operaciones en riesgo (sin riesgo eliminado).
     Las señales se ejecutan en el orden en que salen del escáner.
     """
     plans = await _scan_and_collect_plans(market_exchange, allowed_symbols, excl_short, excl_long)
@@ -1881,18 +1888,18 @@ async def main() -> None:
 
     mode = _get_bot_mode()
     run_balance_check = _env_flag("RUN_BALANCE_CHECK", "false")
-    run_stop_loss_check = _env_flag("RUN_STOP_LOSS_CHECK", "false")
+    run_gestion_externa = _env_flag("RUN_GESTION_EXTERNA", "false")
     log.info("Modo de ejecución: %s", mode)
     log.info(
-        "BINGX_LOW_RISK=%s (margen %s para todas las entradas) | máximo de operaciones en riesgo: %d",
+        "BINGX_LOW_RISK=%s (margen %s del MARGEN LIBRE para todas las entradas) | máximo de operaciones en riesgo: %d",
         strat_short.LOW_RISK, "5%" if strat_short.LOW_RISK else "10%", MAX_OPERACIONES_EN_RIESGO,
     )
     log.info(
-        "Gatillo de Stop Loss (SHORT: toque de EMA50(1h) | LONG: subida hasta la distancia a la EMA50(1h)) %s "
-        "en esta corrida (RUN_STOP_LOSS_CHECK=%s). El Take Profit y la cancelación de órdenes LONG "
-        "se evalúan siempre.",
-        "ACTIVADO" if run_stop_loss_check else "DESACTIVADO",
-        run_stop_loss_check,
+        "Gestión de posiciones desde el disparador externo (SHORT: Take Profit al tocar la SMA20(1h) y zona de break "
+        "even al tocar la EMA50(1h) | LONG: zona de break even al subir la distancia a la EMA50(1h)) %s en esta "
+        "corrida (RUN_GESTION_EXTERNA=%s). En la zona de break even NO se coloca stop loss: se marca RIESGO ELIMINADO.",
+        "ACTIVADA" if run_gestion_externa else "DESACTIVADA",
+        run_gestion_externa,
     )
 
     try:
@@ -1910,11 +1917,11 @@ async def main() -> None:
 
         long_positions = await get_open_positions(exchange_long, allowed_symbols, side="long")
 
-        # La gestión de posiciones (TP / break even / cancelaciones) va SIEMPRE primero:
+        # La gestión de posiciones (TP / zona de break even / cancelaciones) va SIEMPRE primero:
         # el conteo de operaciones en riesgo del escáner debe ver el estado ya actualizado.
         await asyncio.gather(
-            run_paso1_gestion_tp(exchange_short, allowed_symbols, run_stop_loss_check, market_exchange),
-            run_long_management(exchange_long, market_exchange, allowed_symbols, run_stop_loss_check),
+            run_paso1_gestion_tp(exchange_short, allowed_symbols, run_gestion_externa, market_exchange),
+            run_long_management(exchange_long, market_exchange, allowed_symbols, run_gestion_externa),
         )
 
         if mode != "tp_only":
