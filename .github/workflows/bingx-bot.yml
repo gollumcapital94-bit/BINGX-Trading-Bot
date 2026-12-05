@@ -2,9 +2,10 @@ name: Bot Execution
 
 on:
   # ÚNICO disparador: el cron EXTERNO (cronjob.org) con el evento "bingx-trigger".
-  # Cada disparo hace TODO: gestión de posiciones (Take Profit del SHORT, Stop Loss de
-  # break even en SHORT y LONG, órdenes límite LONG), escáner de nuevas entradas y
-  # barrido de balance. No hay cron interno de GitHub.
+  # Cada disparo hace: gestión de posiciones (Take Profit del SHORT, Stop Loss de
+  # break even en SHORT y LONG, órdenes límite LONG) y escáner de nuevas entradas.
+  # El barrido de balance ya NO está aquí: lo hace el workflow del notificador.
+  # No hay cron interno de GitHub.
   repository_dispatch:
     types: [bingx-trigger]
   workflow_dispatch:
@@ -53,7 +54,6 @@ jobs:
           BOT_MODE: full
           # Gestión de posiciones (TP del SHORT + Stop Loss de break even) desde el disparador externo.
           RUN_GESTION_EXTERNA: "true"
-          RUN_BALANCE_CHECK: ${{ github.event_name == 'repository_dispatch' && 'true' || 'false' }}
         run: |
           set -o pipefail
           python script.py 2>&1 | tee bot_output.log
@@ -82,10 +82,10 @@ jobs:
           rm -f signals.txt
 
           # Solo se avisa de: entradas, TP, Stop Loss de break even colocado,
-          # órdenes canceladas/llenadas, barrido de balance, bloqueos de riesgo y
-          # ERRORES / fallos de API. NO se manda el resumen del escáner ni el
-          # mensaje de arranque de la gestión de posiciones.
-          grep -E "Market entry executed|(STOP-)?LIMIT order placed|Orden límite LONG cancelada|\[LONG\]: la orden límite se llenó|Stop Loss break even colocado|Error colocando Stop Loss|RIESGO ELIMINADO|Take Profit colocado|Take Profit adjunto LÍMITE aceptado|Barrido de balance\] Transferencia ejecutada|no aceptó la entrada con Take Profit|no aceptó el TP adjunto|\[Límite de riesgo\] (BLOQUEADA|ADVERTENCIA)|\[Entrada descartada\]|no se pudo cancelar|BingX rechazó|no se pudo configurar el apalancamiento|no se pudo verificar|no se pudieron obtener las órdenes abiertas|Datos insuficientes de OHLCV|\[DIAGNÓSTICO\]|\[ERROR\]" bot_output.log \
+          # órdenes canceladas/llenadas, bloqueos de riesgo y ERRORES / fallos de API.
+          # (El barrido de balance se avisa desde el bot notificador.)
+          # NO se manda el resumen del escáner ni el mensaje de arranque de la gestión.
+          grep -E "Market entry executed|(STOP-)?LIMIT order placed|Orden límite LONG cancelada|\[LONG\]: la orden límite se llenó|Stop Loss break even colocado|Error colocando Stop Loss|RIESGO ELIMINADO|Take Profit colocado|Take Profit adjunto LÍMITE aceptado|no aceptó la entrada con Take Profit|no aceptó el TP adjunto|\[Límite de riesgo\] (BLOQUEADA|ADVERTENCIA)|\[Entrada descartada\]|no se pudo cancelar|BingX rechazó|no se pudo configurar el apalancamiento|no se pudo verificar|no se pudieron obtener las órdenes abiertas|Datos insuficientes de OHLCV|\[DIAGNÓSTICO\]|\[ERROR\]" bot_output.log \
             | grep -v -E "Error evaluando|Gestión de posiciones desde el disparador externo" > signals.txt || true
 
           # Caída por excepción no controlada
