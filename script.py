@@ -21,7 +21,10 @@ PASO 1  -> Gestión de posiciones abiertas (SOLO desde el disparador EXTERNO, cr
            VELAS DE LA GESTIÓN: BingX entrega como máximo ~1000 velas por llamada,
            así que la gestión (SHORT y LONG) PAGINA igual que el escáner
            (strat_short._fetch_ohlcv_paginated) y lee del mercado REAL.
-PASOS 2-14 -> Escáner de nuevas entradas con strategy.py.
+PASOS 2-15 -> Escáner de nuevas entradas con strategy.py (Paso 9 = chequeo de bordes
+           de W%R en 1h, semifiltro; Paso 10 = volumen; Paso 11 = patrón 4h;
+           Pasos 12-13 = singularidad; Paso 14 = apalancamiento y margen;
+           Paso 15 = ejecución de la entrada).
            Margen (TODAS las entradas, SHORT y LONG): BINGX_LOW_RISK=true
            -> 5% del MARGEN LIBRE, false -> 10% del MARGEN LIBRE.
            LÍMITE DE RIESGO: como máximo MAX_OPERACIONES_EN_RIESGO (3) operaciones
@@ -30,8 +33,8 @@ PASOS 2-14 -> Escáner de nuevas entradas con strategy.py.
            Las entradas pendientes (límite LONG sin llenar / STOP-limit SHORT sin
            activar) cuentan como en riesgo.
            Si hay más señales que cupos, se abren en el orden en que salen del escáner.
-PASO 15 -> BARRIDO DE BALANCE (solo mercado real, solo disparador externo).
-           Tope: 10,000 USDT.
+EXTRA   -> El BARRIDO DE BALANCE ya NO vive en este bot: ahora lo hace el bot
+           notificador (utils/notify_closed.py), que avisa por Telegram.
 
 LECTURA DE MERCADO: el universo de símbolos y todo el escaneo se leen
 SIEMPRE del mercado REAL (ver build_market_data_exchange()).
@@ -1228,7 +1231,7 @@ async def contar_operaciones_en_riesgo(exchange_short: "ccxt.bingx", exchange_lo
 
 
 # ----------------------------------------------------------------------
-# PASOS 13-14: apalancamiento/margen y ejecución de la entrada.
+# PASOS 14-15: apalancamiento/margen y ejecución de la entrada.
 # ----------------------------------------------------------------------
 _MAX_POSITION_VALUE_RE = re.compile(
     r"maximum position value for this leverage is\s*([\d.]+)", re.IGNORECASE
@@ -1513,7 +1516,7 @@ def _registrar_entrada_long(exchange: "ccxt.bingx", plan: dict, order: dict, tou
 
 async def execute_entry(exchange: "ccxt.bingx", plan: dict) -> bool:
     """
-    Paso 13 (apalancamiento y margen) + Paso 14 (ejecución), SHORT o LONG
+    Paso 14 (apalancamiento y margen) + Paso 15 (ejecución), SHORT o LONG
     según plan["direccion"]. Devuelve True si la orden de entrada quedó colocada.
       SHORT: SIN TP adjunto. precio <= SMA20(5m) -> mercado; si no, STOP-limit en la SMA20(5m).
              El Take Profit lo coloca el Paso 1 (cron externo) al tocar la SMA20(1h).
@@ -1555,13 +1558,13 @@ async def execute_entry(exchange: "ccxt.bingx", plan: dict) -> bool:
         if touched:
             reference_price = last_price
             log.info(
-                "%s [Paso 13][%s] Entrada será a MERCADO -> distancia usa el precio actual=%.8f (no la SMA20)",
+                "%s [Paso 14][%s] Entrada será a MERCADO -> distancia usa el precio actual=%.8f (no la SMA20)",
                 symbol, tag, reference_price,
             )
         else:
             reference_price = ma20_5m_value
             log.info(
-                "%s [Paso 13][%s] Entrada será %s -> distancia usa la SMA20(5m)=%.8f",
+                "%s [Paso 14][%s] Entrada será %s -> distancia usa la SMA20(5m)=%.8f",
                 symbol, tag, "LÍMITE" if es_long else "STOP", reference_price,
             )
 
@@ -1571,7 +1574,7 @@ async def execute_entry(exchange: "ccxt.bingx", plan: dict) -> bool:
             else:
                 leverage_calc = strat_short.calculate_leverage(max_high_5m, reference_price)
         except ValueError as exc:
-            log.warning("[Entrada descartada] %s %s en [Paso 13]: %s", symbol, tag, exc)
+            log.warning("[Entrada descartada] %s %s en [Paso 14]: %s", symbol, tag, exc)
             return False
 
         max_leverage_exchange = await strat_short.get_max_leverage_for_symbol(exchange, symbol)
@@ -1598,11 +1601,11 @@ async def execute_entry(exchange: "ccxt.bingx", plan: dict) -> bool:
         margin_usdt = await strat_short.calculate_position_size(exchange, symbol, leverage, margin_fraction)
 
         if margin_usdt <= 0:
-            log.warning("[Entrada descartada] %s %s en [Paso 13]: margen calculado <= 0", symbol, tag)
+            log.warning("[Entrada descartada] %s %s en [Paso 14]: margen calculado <= 0", symbol, tag)
             return False
 
         log.info(
-            "%s aprobó [Paso 13][%s]: apalancamiento=%dx (calculado=%.1fx, máx. exchange=%s) | margen=%.2f USDT",
+            "%s aprobó [Paso 14][%s]: apalancamiento=%dx (calculado=%.1fx, máx. exchange=%s) | margen=%.2f USDT",
             symbol, tag, leverage, leverage_calc,
             f"{max_leverage_exchange}x" if max_leverage_exchange is not None else "desconocido",
             margin_usdt,
@@ -1624,7 +1627,7 @@ async def execute_entry(exchange: "ccxt.bingx", plan: dict) -> bool:
                     {"positionSide": "LONG"}, last_price, tp_price,
                 )
                 log.info(
-                    "[Paso 14][LONG] Market entry executed: %s | margin=%.2f USDT | leverage=%dx | order_id=%s | TP adjunto=%s | %s",
+                    "[Paso 15][LONG] Market entry executed: %s | margin=%.2f USDT | leverage=%dx | order_id=%s | TP adjunto=%s | %s",
                     symbol, margin_usdt, leverage, order.get("id"), tp_price if tp_adj else "no", _nota_entrada(plan),
                 )
             else:
@@ -1633,7 +1636,7 @@ async def execute_entry(exchange: "ccxt.bingx", plan: dict) -> bool:
                     {"positionSide": "LONG"}, last_price, tp_price,
                 )
                 log.info(
-                    "[Paso 14][LONG] Long LIMIT order placed at MA20(5m)=%.6f: %s | margin=%.2f USDT | leverage=%dx | order_id=%s | TP adjunto=%s | %s",
+                    "[Paso 15][LONG] Long LIMIT order placed at MA20(5m)=%.6f: %s | margin=%.2f USDT | leverage=%dx | order_id=%s | TP adjunto=%s | %s",
                     ma20_5m_value, symbol, margin_usdt, leverage, order.get("id"), tp_price if tp_adj else "no", _nota_entrada(plan),
                 )
             _registrar_entrada_long(exchange, plan, order, touched, last_price, leverage, amount, tp_price, tp_adj)
@@ -1646,14 +1649,14 @@ async def execute_entry(exchange: "ccxt.bingx", plan: dict) -> bool:
                     {"positionSide": "SHORT"}, last_price, None,
                 )
                 log.info(
-                    "[Paso 14][SHORT] Market entry executed: %s | margin=%.2f USDT | leverage=%dx | order_id=%s | TP adjunto=no | %s",
+                    "[Paso 15][SHORT] Market entry executed: %s | margin=%.2f USDT | leverage=%dx | order_id=%s | TP adjunto=no | %s",
                     symbol, margin_usdt, leverage, order.get("id"), _nota_entrada(plan),
                 )
             else:
                 # Entrada pendiente: _entrada_short_stop prueba variantes si BingX responde 109420.
                 order = await _entrada_short_stop(exchange, symbol, amount, ma20_5m_value, last_price)
                 log.info(
-                    "[Paso 14][SHORT] Short STOP-LIMIT order placed at MA20(5m)=%.6f: %s | margin=%.2f USDT | leverage=%dx | order_id=%s | TP adjunto=no | %s",
+                    "[Paso 15][SHORT] Short STOP-LIMIT order placed at MA20(5m)=%.6f: %s | margin=%.2f USDT | leverage=%dx | order_id=%s | TP adjunto=no | %s",
                     ma20_5m_value, symbol, margin_usdt, leverage, order.get("id"), _nota_entrada(plan),
                 )
             return True
@@ -1664,12 +1667,12 @@ async def execute_entry(exchange: "ccxt.bingx", plan: dict) -> bool:
 
 
 # ----------------------------------------------------------------------
-# PASOS 2-14: escáner de entradas
+# PASOS 2-15: escáner de entradas
 # ----------------------------------------------------------------------
 async def _scan_and_collect_plans(market_exchange: "ccxt.bingx", allowed_symbols: set[str],
                                   excl_short: set[str], excl_long: set[str]) -> list[dict]:
     candidatos = [s for s in allowed_symbols if not (s in excl_short and s in excl_long)]
-    log.info("[Pasos 2-14] Escaneando %d pares candidatos para nuevas entradas...", len(candidatos))
+    log.info("[Pasos 2-15] Escaneando %d pares candidatos para nuevas entradas...", len(candidatos))
 
     # Escáner completo: reintentos por par y rondas de repaso (ver utils/resilience.py).
     results = await resilience.scan_all(strat_short.evaluate_symbol, market_exchange, candidatos)
@@ -1695,13 +1698,13 @@ async def _scan_and_collect_plans(market_exchange: "ccxt.bingx", allowed_symbols
             f"Paso {paso}: {count}"
             for paso, count in sorted(rejection_counts.items(), key=lambda x: str(x[0]))
         )
-        log.info("[Pasos 2-14] Resumen de descartes por paso -> %s", resumen)
+        log.info("[Pasos 2-15] Resumen de descartes por paso -> %s", resumen)
 
-    log.info("[Pasos 2-14] Pares que cumplen TODAS las condiciones: %d", len(plans))
+    log.info("[Pasos 2-15] Pares que cumplen TODAS las condiciones: %d", len(plans))
     return plans
 
 
-async def run_pasos_2_a_14_entradas(
+async def run_pasos_2_a_15_entradas(
     exchange_short: "ccxt.bingx",
     exchange_long: "ccxt.bingx",
     market_exchange: "ccxt.bingx",
@@ -1772,111 +1775,8 @@ async def ensure_hedge_mode(exchange: "ccxt.bingx", label: str) -> None:
 
 
 # ----------------------------------------------------------------------
-# PASO 15: BARRIDO DE BALANCE EXCEDENTE (cuenta de futuros -> fondos).
-# Solo cuenta REAL (en DEMO se omite). Tope: 10,000 USDT.
-# ----------------------------------------------------------------------
-FUTURES_BALANCE_CAP_USDT = 10_000.0
-FUND_TRANSFER_FROM_ACCOUNT = "swap"
-FUND_TRANSFER_TO_ACCOUNT = "funding"
-
-
-def _get_usdt_free_balance(balance: dict) -> float:
-    entry = balance.get("USDT") or {}
-    free = entry.get("free")
-    if free is not None:
-        return float(free)
-
-    total = entry.get("total")
-    used = entry.get("used")
-    if total is not None:
-        return max(float(total) - float(used or 0), 0.0)
-
-    return 0.0
-
-
-def _sum_positions_margin_usdt(positions: list[dict]) -> float:
-    total_margin = 0.0
-    for pos in positions:
-        margin = pos.get("collateral")
-        if margin is None:
-            margin = pos.get("initialMargin")
-        if margin is None:
-            info = pos.get("info", {}) or {}
-            margin = info.get("positionMargin") or info.get("isolatedMargin") or info.get("margin")
-
-        try:
-            total_margin += abs(float(margin or 0))
-        except (TypeError, ValueError):
-            log.warning(
-                "[Paso 15][Barrido de balance] No se pudo leer el margen de la posición %s, se omite del cálculo.",
-                pos.get("symbol"),
-            )
-    return total_margin
-
-
-async def check_and_sweep_futures_balance(exchange: "ccxt.bingx", allowed_symbols: set[str], label: str = "") -> None:
-    """Paso 15. Si el balance TOTAL (USDT) supera FUTURES_BALANCE_CAP_USDT, transfiere el excedente a fondos."""
-    prefix = f"[Paso 15][{label}] " if label else "[Paso 15] "
-    try:
-        positions = await get_open_positions(exchange, allowed_symbols)
-        balance = await exchange.fetch_balance()
-    except Exception as exc:
-        log.error("%s[Barrido de balance] No se pudo obtener el balance/posiciones de la cuenta de futuros: %s", prefix, exc)
-        return
-
-    free = _get_usdt_free_balance(balance)
-    margin_in_positions = _sum_positions_margin_usdt(positions)
-    total = free + margin_in_positions
-
-    log.info(
-        "%s[Barrido de balance] Margen libre=%.2f USDT | margen retenido en %d posición(es)=%.2f USDT | total=%.2f USDT",
-        prefix, free, len(positions), margin_in_positions, total,
-    )
-
-    if total <= FUTURES_BALANCE_CAP_USDT:
-        log.info(
-            "%s[Barrido de balance] Balance total (%.2f USDT) no supera el tope de %.2f USDT, no se transfiere nada.",
-            prefix, total, FUTURES_BALANCE_CAP_USDT,
-        )
-        return
-
-    excess = total - FUTURES_BALANCE_CAP_USDT
-    transfer_amount = min(excess, free)
-
-    if transfer_amount <= 0:
-        log.warning(
-            "%s[Barrido de balance] El balance total (%.2f USDT) supera el tope de %.2f USDT "
-            "(excedente=%.2f USDT), pero no hay margen libre disponible para transferir "
-            "-- está comprometido en posiciones abiertas. Se reintentará en la próxima corrida externa.",
-            prefix, total, FUTURES_BALANCE_CAP_USDT, excess,
-        )
-        return
-
-    if transfer_amount < excess:
-        log.warning(
-            "%s[Barrido de balance] Excedente calculado=%.2f USDT, pero solo hay %.2f USDT libres. "
-            "Se transfiere el máximo disponible; el resto queda pendiente para una futura corrida.",
-            prefix, excess, free,
-        )
-
-    try:
-        transfer = await exchange.transfer(
-            "USDT", transfer_amount, FUND_TRANSFER_FROM_ACCOUNT, FUND_TRANSFER_TO_ACCOUNT,
-        )
-        log.info(
-            "%s[Barrido de balance] Transferencia ejecutada: %.2f USDT de futuros -> fondos "
-            "(libre=%.2f USDT + retenido en posiciones=%.2f USDT = total %.2f USDT, tope=%.2f USDT) | transfer_id=%s",
-            prefix, transfer_amount, free, margin_in_positions, total, FUTURES_BALANCE_CAP_USDT, transfer.get("id"),
-        )
-    except Exception as exc:
-        log.error(
-            "%s[Barrido de balance] Error transfiriendo %.2f USDT de futuros a fondos: %s",
-            prefix, transfer_amount, exc,
-        )
-
-
-# ----------------------------------------------------------------------
 # Orquestación general
+# (El barrido de balance ya NO está aquí: vive en utils/notify_closed.py)
 # ----------------------------------------------------------------------
 def _get_bot_mode() -> str:
     mode = os.environ.get("BOT_MODE", "full").strip().lower()
@@ -1909,7 +1809,6 @@ async def main() -> None:
         cuentas_unicas = [(exchange_short, "SHORT/LONG")]
 
     mode = _get_bot_mode()
-    run_balance_check = _env_flag("RUN_BALANCE_CHECK", "false")
     run_gestion_externa = _env_flag("RUN_GESTION_EXTERNA", "false")
     log.info("Modo de ejecución: %s", mode)
     log.info(
@@ -1949,16 +1848,9 @@ async def main() -> None:
         if mode != "tp_only":
             # Se recalcula tras la gestión (p. ej. una orden límite LONG pudo cancelarse).
             excl_long = {p["symbol"] for p in long_positions} | _symbols_long_en_seguimiento(demo_long)
-            await run_pasos_2_a_14_entradas(
+            await run_pasos_2_a_15_entradas(
                 exchange_short, exchange_long, market_exchange, allowed_symbols, excl_short, excl_long,
             )
-
-            if run_balance_check:
-                for ex, label in cuentas_unicas:
-                    if _es_sandbox(ex):
-                        log.info("[Paso 15][%s] Se omite: la cuenta está en modo DEMO (VST).", label)
-                    else:
-                        await check_and_sweep_futures_balance(ex, allowed_symbols, label=label)
 
     finally:
         for ex, _label in cuentas_unicas:
