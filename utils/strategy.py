@@ -28,10 +28,20 @@ EMA200 en 4h indica qué hacer (salvo P4, que se IGNORA).
     - SMA20 sobre EMA50 (P1, inicio de ciclo alcista):
         RSI6 15m y 5m < 90 -> SHORT | alguno >= 90 -> LONG.
     - SMA20 bajo EMA50 (L1, LONG convencional):
-        precio de entrada BAJO la EMA200(4h):
-            RSI6 15m y 5m < 90 -> LONG | alguno >= 90 -> se descarta.
-        precio de entrada SOBRE la EMA200(4h) (excepción):
-            RSI6 15m y 5m < 90 -> SHORT | alguno >= 90 -> se DESCARTA (no LONG).
+        ANOMALY EN L1 (nuevo): si en el tramo actual (la EMA50 SIEMPRE bajo la
+        EMA200) la SMA20 hizo el patrón completo de ida y vuelta:
+            1) cruzó hacia ARRIBA la EMA50,
+            2) luego cruzó hacia ARRIBA la EMA200,
+            3) luego cruzó hacia ABAJO la EMA200,
+            4) luego cruzó hacia ABAJO la EMA50 (y está bajo ella ahora),
+        la dirección es SHORT en lugar de LONG:
+            RSI6 15m y 5m < 90 -> SHORT | alguno >= 90 -> se DESCARTA.
+        Todos los filtros anteriores se mantienen.
+        SIN anomalía (L1 normal):
+          precio de entrada BAJO la EMA200(4h):
+              RSI6 15m y 5m < 90 -> LONG | alguno >= 90 -> se descarta.
+          precio de entrada SOBRE la EMA200(4h) (excepción):
+              RSI6 15m y 5m < 90 -> SHORT | alguno >= 90 -> se DESCARTA (no LONG).
 
   Ambas SOBRE la EMA200 (la EMA50 lleva sin interrupción sobre la EMA200 desde
   su último cruce hacia arriba; ese es el "tramo actual"):
@@ -503,11 +513,60 @@ def detectar_trenza_4h(s20: pd.Series, e50: pd.Series, e200: pd.Series):
     return trenzado, inicio
 
 
+def detect_anomaly_l1(s20: pd.Series, e50: pd.Series, e200: pd.Series):
+    """
+    ANOMALY EN L1. Solo se llama con ambas medias BAJO la EMA200 y la SMA20 BAJO la
+    EMA50 (ahora), es decir, con el patrón L1.
+
+    TRAMO ACTUAL = desde el último momento en que la EMA50 estuvo sobre la EMA200
+    (la EMA50 lleva SIEMPRE bajo la EMA200 desde entonces; nunca la cruzó hacia arriba).
+
+    ANOMALÍA = dentro de ese tramo la SMA20 hizo, EN ESTE ORDEN, el patrón completo de
+    ida y vuelta (cada paso es un CRUCE real, no solo estar arriba o abajo):
+        1) cruza hacia ARRIBA la EMA50
+        2) cruza hacia ARRIBA la EMA200
+        3) cruza hacia ABAJO la EMA200
+        4) cruza hacia ABAJO la EMA50
+    Un rebote parcial (p. ej. sube sobre la EMA50 pero no llega a la EMA200) NO cuenta.
+    Basta con que ocurra una vez en el tramo.
+
+    Devuelve (anomalia: bool, idx_inicio_tramo: int).
+    """
+    last = len(e50) - 1
+    i = last
+    # Retrocede mientras la EMA50 siga bajo (o igual a) la EMA200.
+    while i > 0 and e50.iloc[i - 1] <= e200.iloc[i - 1]:
+        i -= 1
+    inicio = max(i, 19)  # la SMA20 no existe antes de la vela 19
+
+    etapa = 0  # 0: espera cruce arriba EMA50 | 1: arriba EMA200 | 2: abajo EMA200 | 3: abajo EMA50
+    for j in range(inicio + 1, last + 1):
+        s_now, s_prev = float(s20.iloc[j]), float(s20.iloc[j - 1])
+        a_now, a_prev = float(e50.iloc[j]), float(e50.iloc[j - 1])
+        b_now, b_prev = float(e200.iloc[j]), float(e200.iloc[j - 1])
+
+        if etapa == 0:
+            if s_now > a_now and s_prev <= a_prev:
+                etapa = 1
+        elif etapa == 1:
+            if s_now > b_now and s_prev <= b_prev:
+                etapa = 2
+        elif etapa == 2:
+            if s_now < b_now and s_prev >= b_prev:
+                etapa = 3
+        elif etapa == 3:
+            if s_now < a_now and s_prev >= a_prev:
+                return True, inicio
+    return False, inicio
+
+
 async def check_step_10(exchange, symbol: str):
     """
     Todo patrón indica una operación, SALVO P4 que se ignora (se descarta).
     Devuelve `tipo`:
       "L1"          -> ambas bajo EMA200, SMA20 bajo EMA50 (LONG convencional)
+      "L1_ANOMALY"  -> L1 con la ANOMALY (patrón completo de ida y vuelta de la SMA20 en el tramo):
+                       en vez de LONG se opera SHORT (RSI6 15m/5m >= 90 -> se descarta)
       "P1"          -> ambas bajo EMA200, SMA20 sobre EMA50 (SHORT con posible conversión a LONG)
       "TRENZADO"    -> ambas sobre EMA200, SMA20 sobre EMA50 pero con la SMA20 "trenzada"
                        en el tramo actual (SHORT, o LONG si RSI6 15m/5m >= 90)
@@ -535,6 +594,15 @@ async def check_step_10(exchange, symbol: str):
         if s20 > e50:
             return True, {**base, "tipo": "P1", "direccion": "short",
                           "patron": "P1_inicio_ciclo_sma20_sobre_ema50_ambas_bajo_ema200"}
+
+        # L1: se busca la ANOMALY (patrón completo de ida y vuelta de la SMA20 en el tramo).
+        anomalia, inicio = detect_anomaly_l1(s20_series, e50_series, e200_series)
+        if anomalia:
+            log.info("%s [Paso 10] ANOMALY en L1: en el tramo actual (inicio idx=%d) la SMA20(4h) cruzó arriba "
+                     "la EMA50 y la EMA200 y volvió a bajar cruzando la EMA200 y la EMA50. "
+                     "La señal L1 (LONG) se opera como SHORT.", symbol, inicio)
+            return True, {**base, "tipo": "L1_ANOMALY", "direccion": "short", "anomaly": True,
+                          "patron": "L1_ANOMALY_sma20_ida_y_vuelta_ambas_bajo_ema200"}
         return True, {**base, "tipo": "L1", "direccion": "long",
                       "patron": "L1_sma20_bajo_ema50_ambas_bajo_ema200"}
 
@@ -592,6 +660,12 @@ def resolver_direccion(info10: dict, rsi_15m, rsi_5m, precio_ref):
         if sobre:
             return "long", "P1 con RSI6>=90 en 15m/5m: pasa de SHORT a LONG"
         return "short", None
+
+    if tipo == "L1_ANOMALY":
+        # Anomaly en L1: en vez de LONG se opera SHORT; con RSI6>=90 se descarta (no LONG).
+        if sobre:
+            return None, "Anomaly en L1 con RSI6>=90 en 15m/5m: se descarta"
+        return "short", "Anomaly en L1 (SMA20 hizo el patrón completo de ida y vuelta): SHORT en lugar de LONG"
 
     # tipo == "L1"
     e200_4h = info10["ema200_4h"]
@@ -872,7 +946,8 @@ async def evaluate_symbol(exchange, symbol: str):
         ema200_5m_value = float(ema(df_5m["close"], 200).iloc[-1])
 
         # Precio de referencia de la entrada: el último precio si entra a mercado,
-        # o la SMA20(5m) si queda como orden pendiente. Solo hace falta en L1.
+        # o la SMA20(5m) si queda como orden pendiente. Solo hace falta en L1 normal
+        # (la Anomaly en L1 no depende del precio respecto a la EMA200(4h)).
         precio_ref = None
         if info10["tipo"] == "L1":
             ticker = await exchange.fetch_ticker(symbol)
@@ -930,6 +1005,7 @@ async def evaluate_symbol(exchange, symbol: str):
             "patron_4h": info10["patron"],
             "tipo_4h": info10["tipo"],
             "trenzado": bool(info10.get("trenzado")),
+            "anomaly": bool(info10.get("anomaly")),
             "dir_nota": nota_dir,
             "ma20_5m_value": ma20_5m_value,
             "ema200_5m_value": ema200_5m_value,
