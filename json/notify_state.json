@@ -5,7 +5,7 @@
     "symbols": []
   },
   "demo": {
-    "last_check_ms": 1796493635934,
+    "last_check_ms": 1796497235292,
     "notified": [
       "I:RUNE-USDT:1795738740000",
       "F:2126512231081316352",
@@ -15,7 +15,19 @@
       "F:2127887064583114752",
       "F:2127896476383186944"
     ],
-    "symbols": [],
-    "snapshot": {}
+    "symbols": [
+      "STRK-USDT"
+    ],
+    "snapshot": {
+      "STRK-USDT|SHORT": {
+        "symbol": "STRK-USDT",
+        "side": "SHORT",
+        "entry": 0.04573,
+        "contracts": 178641.14,
+        "leverage": 5.0,
+        "margin": 1633.85186644,
+        "ts": 1796497235292
+      }
+    }
   }
 }
