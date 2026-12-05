@@ -3,6 +3,7 @@ Bot NOTIFICADOR de operaciones cerradas (BingX -> Telegram)
 -----------------------------------------------------------
 Consulta a BingX las posiciones que se CERRARON desde la última corrida y manda
 a Telegram el PnL realizado en USDT y el ROI (ganancia, pérdida o liquidación).
+Además hace el BARRIDO DE BALANCE (ver más abajo).
 
 CUENTA REVISADA (solo UNA por corrida, la misma en la que opera el bot):
   BINGX_DEMO_SHORT manda. Si no existe, se usa BINGX_DEMO_LONG. Si no existe
@@ -24,9 +25,15 @@ CAMBIOS (cierres que no avisaban):
      json/notify_state.json. Si una posición desaparece y el aviso sale por el
      respaldo de ingresos, el ROI = neto / margen x 100 con esa foto. Si no hay
      foto (se abrió y cerró entre dos corridas) el aviso dice "ROI: n/d".
+  7) BARRIDO DE BALANCE (movido desde script.py): al final de cada corrida, si el
+     balance TOTAL de futuros (libre + margen en posiciones) supera
+     FUTURES_BALANCE_CAP_USDT (10,000 USDT), el excedente se transfiere de la
+     cuenta de futuros a fondos y se avisa por Telegram. Solo cuenta REAL
+     (en DEMO se omite). Si falla la lectura o la transferencia, también avisa.
 
 Variables de entorno:
-    BINGX_API_KEY, BINGX_API_SECRET
+    BINGX_API_KEY, BINGX_API_SECRET  (la clave necesita permiso de transferencia
+                                      para el barrido)
     BINGX_DEMO_SHORT, BINGX_DEMO_LONG   (define la cuenta a revisar; manda SHORT)
     NOTIFY_BOT_TOKEN, NOTIFY_CHAT_ID
     NOTIFY_LOOKBACK_HOURS   horas mínimas hacia atrás en cada corrida (6)
@@ -63,6 +70,11 @@ SCAN_CONCURRENCY = 4
 RETRY_ATTEMPTS = 4
 MIN_LOOKBACK_MS = int(float(os.environ.get("NOTIFY_LOOKBACK_HOURS", "6")) * 3_600_000)
 MAX_SECONDS = float(os.environ.get("NOTIFY_MAX_SECONDS", "540"))
+
+# Barrido de balance (cuenta de futuros -> fondos). Solo cuenta REAL.
+FUTURES_BALANCE_CAP_USDT = 10_000.0
+FUND_TRANSFER_FROM_ACCOUNT = "swap"
+FUND_TRANSFER_TO_ACCOUNT = "funding"
 
 
 def _utc(ms) -> str:
@@ -547,11 +559,133 @@ async def check_account(demo: bool, state: dict) -> None:
         await exchange.close()
 
 
+# ----------------------------------------------------------------------
+# BARRIDO DE BALANCE EXCEDENTE (cuenta de futuros -> fondos).
+# Solo cuenta REAL (en DEMO se omite). Tope: FUTURES_BALANCE_CAP_USDT.
+# Total = margen libre + margen retenido en posiciones abiertas.
+# Se transfiere solo el excedente sobre el tope y nunca más que el margen libre.
+# ----------------------------------------------------------------------
+def _get_usdt_free_balance(balance: dict) -> float:
+    entry = balance.get("USDT") or {}
+    free = entry.get("free")
+    if free is not None:
+        return float(free)
+
+    total = entry.get("total")
+    used = entry.get("used")
+    if total is not None:
+        return max(float(total) - float(used or 0), 0.0)
+
+    return 0.0
+
+
+def _sum_positions_margin_usdt(positions: list[dict]) -> float:
+    total_margin = 0.0
+    for pos in positions:
+        margin = pos.get("collateral")
+        if margin is None:
+            margin = pos.get("initialMargin")
+        if margin is None:
+            info = pos.get("info", {}) or {}
+            margin = info.get("positionMargin") or info.get("isolatedMargin") or info.get("margin")
+
+        try:
+            total_margin += abs(float(margin or 0))
+        except (TypeError, ValueError):
+            log.warning("[Barrido de balance] No se pudo leer el margen de la posición %s, se omite del cálculo.",
+                        pos.get("symbol"))
+    return total_margin
+
+
+async def barrido_balance(demo: bool) -> None:
+    """Si el balance total de futuros supera el tope, transfiere el excedente a fondos y avisa por Telegram."""
+    if demo:
+        log.info("[Barrido de balance] Se omite: la cuenta está en modo DEMO (VST).")
+        return
+
+    exchange = build_exchange(False)
+    try:
+        await exchange.load_markets()
+        try:
+            positions = [p for p in await exchange.fetch_positions() if _f(p.get("contracts")) != 0]
+            balance = await exchange.fetch_balance()
+        except Exception as exc:
+            log.error("[Barrido de balance] No se pudo obtener el balance/posiciones de la cuenta de futuros: %s", exc)
+            send_telegram(f"⚠️ BARRIDO DE BALANCE | REAL\nNo se pudo leer el balance/posiciones de futuros:\n{str(exc)[:300]}")
+            return
+
+        free = _get_usdt_free_balance(balance)
+        margin_in_positions = _sum_positions_margin_usdt(positions)
+        total = free + margin_in_positions
+
+        log.info(
+            "[Barrido de balance] Margen libre=%.2f USDT | margen retenido en %d posición(es)=%.2f USDT | total=%.2f USDT",
+            free, len(positions), margin_in_positions, total,
+        )
+
+        if total <= FUTURES_BALANCE_CAP_USDT:
+            log.info("[Barrido de balance] Balance total (%.2f USDT) no supera el tope de %.2f USDT, no se transfiere nada.",
+                     total, FUTURES_BALANCE_CAP_USDT)
+            return
+
+        excess = total - FUTURES_BALANCE_CAP_USDT
+        transfer_amount = min(excess, free)
+
+        if transfer_amount <= 0:
+            log.warning(
+                "[Barrido de balance] El balance total (%.2f USDT) supera el tope de %.2f USDT "
+                "(excedente=%.2f USDT), pero no hay margen libre para transferir -- está comprometido "
+                "en posiciones abiertas. Se reintentará en la próxima corrida.",
+                total, FUTURES_BALANCE_CAP_USDT, excess,
+            )
+            return
+
+        if transfer_amount < excess:
+            log.warning(
+                "[Barrido de balance] Excedente=%.2f USDT, pero solo hay %.2f USDT libres. "
+                "Se transfiere el máximo disponible; el resto queda pendiente.", excess, free,
+            )
+
+        try:
+            transfer = await exchange.transfer(
+                "USDT", transfer_amount, FUND_TRANSFER_FROM_ACCOUNT, FUND_TRANSFER_TO_ACCOUNT,
+            )
+        except Exception as exc:
+            log.error("[Barrido de balance] Error transfiriendo %.2f USDT de futuros a fondos: %s", transfer_amount, exc)
+            send_telegram(
+                f"⚠️ BARRIDO DE BALANCE | REAL\nError transfiriendo {transfer_amount:.2f} USDT de futuros a fondos:\n{str(exc)[:300]}"
+            )
+            return
+
+        log.info(
+            "[Barrido de balance] Transferencia ejecutada: %.2f USDT de futuros -> fondos | transfer_id=%s",
+            transfer_amount, transfer.get("id"),
+        )
+        pendiente = excess - transfer_amount
+        lineas = [
+            "🏦 BARRIDO DE BALANCE | REAL",
+            f"Transferidos: {transfer_amount:.2f} USDT (futuros -> fondos)",
+            f"Total en futuros antes: {total:.2f} USDT (libre {free:.2f} + en posiciones {margin_in_positions:.2f})",
+            f"Tope: {FUTURES_BALANCE_CAP_USDT:.2f} USDT",
+        ]
+        if pendiente > 0.01:
+            lineas.append(f"Excedente pendiente (margen en posiciones): {pendiente:.2f} USDT")
+        send_telegram("\n".join(lineas))
+    finally:
+        await exchange.close()
+
+
 async def main() -> None:
     demo = _cuenta_a_revisar()
     state = _load_state()
     await check_account(demo, state)
     _save_state(state)
+
+    # El barrido va DESPUÉS de los avisos de cierres; un fallo aquí no afecta al estado ya guardado.
+    try:
+        await barrido_balance(demo)
+    except Exception as exc:
+        log.error("[Barrido de balance] Error inesperado: %s", exc)
 
 
 if __name__ == "__main__":
