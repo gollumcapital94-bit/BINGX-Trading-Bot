@@ -4,14 +4,18 @@ Bot de trading para BingX (SHORT y LONG)
 PASO 1  -> Gestión de posiciones abiertas (SOLO desde el disparador EXTERNO, cronjob.org;
            ya no existe el cron interno de GitHub):
              SHORT: la entrada va SIN Take Profit adjunto. Al primer toque de
-                    SMA20(1h) se coloca el Take Profit (LÍMITE) en la EMA200(1h).
-                    Toque de EMA50(1h) -> ZONA DE BREAK EVEN: se coloca un STOP LOSS
-                    en el precio de entrada (break even). Con el stop colocado la
-                    operación deja de contar como operación en riesgo.
+                    SMA20(1h) POSTERIOR A LA APERTURA se coloca el Take Profit (LÍMITE)
+                    en la EMA200(1h). Toque de EMA50(1h) POSTERIOR A LA APERTURA ->
+                    ZONA DE BREAK EVEN: se coloca un STOP LOSS en el precio de entrada
+                    (break even). Con el stop colocado la operación deja de contar como
+                    operación en riesgo.
+                    (Los toques anteriores a la apertura de la posición NO cuentan, y
+                    tampoco la vela 1h dentro de la cual se abrió.)
              LONG : la entrada ya lleva un Take Profit ADJUNTO (entrada +
                     distancia entrada->EMA200(1h)). ZONA DE BREAK EVEN cuando el
                     precio sube desde la entrada la distancia entrada->EMA50(1h):
                     se coloca el STOP LOSS en el precio de entrada (break even).
+                    Solo cuentan las velas 1h COMPLETAS posteriores a la entrada.
                     Orden límite sin llenar que rompe el máximo -> se cancela.
            TAKE PROFIT = ORDEN LÍMITE (TAKE_PROFIT con precio = gatillo): sin
            slippage. En el LONG, si BingX rechaza el TP adjunto como límite, se
@@ -27,6 +31,9 @@ PASOS 2-15 -> Escáner de nuevas entradas con strategy.py (Paso 9 = chequeo de b
            Paso 15 = ejecución de la entrada).
            Margen (TODAS las entradas, SHORT y LONG): BINGX_LOW_RISK=true
            -> 5% del MARGEN LIBRE, false -> 10% del MARGEN LIBRE.
+           Apalancamiento LONG: distancia del precio de referencia a la EMA200(5m);
+           en P1 con bordes W%R 1h iguales (LONG con precio bajo la EMA200 4h), a la
+           EMA200(15m) (plan["usa_ema200_15m"]).
            LÍMITE DE RIESGO: como máximo MAX_OPERACIONES_EN_RIESGO (3) operaciones
            "en riesgo" a la vez (SHORT + LONG juntos). Una operación deja de estar
            en riesgo cuando su stop de break even queda colocado.
@@ -566,6 +573,22 @@ def _first_touch_after(closed: list, line_series: pd.Series, start_idx: int, sin
     return None
 
 
+def _ts_entrada(position: dict):
+    """
+    Hora (ms) en que se abrió la posición, leída de la posición de BingX.
+    None si no se puede determinar. Los toques de SMA20/EMA50 solo cuentan
+    en velas que abren DESPUÉS de esta hora.
+    """
+    info = position.get("info") or {}
+    for v in (position.get("timestamp"), info.get("createTime"), info.get("updateTime")):
+        try:
+            if v and int(float(v)) > 0:
+                return int(float(v))
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
 def _detalle_toque_sma20(touch_ts: int, sma20_value: float, ema200_now: float) -> str:
     """Texto para el aviso único del TP del SHORT: cuándo tocó la SMA20(1h) y a qué precio."""
     hora = pd.to_datetime(touch_ts, unit="ms", utc=True).strftime("%Y-%m-%d %H:%M")
@@ -749,6 +772,8 @@ async def process_position_tp(exchange: "ccxt.bingx", position: dict, run_gestio
     PASO 1 (SHORT), solo desde el disparador externo (`run_gestion_externa`):
       - Toque de SMA20(1h) -> Take Profit LÍMITE en la EMA200(1h) actual.
       - Toque de EMA50(1h) -> ZONA DE BREAK EVEN: Stop Loss en el precio de entrada.
+      SOLO cuentan los toques en velas que abren DESPUÉS de la apertura de la posición
+      (un toque anterior a la entrada, o dentro de la vela de la entrada, no dispara nada).
       (Si existiera un registro antiguo de TP adjunto, se conserva su lógica de reemplazo.)
     Las velas se leen del mercado REAL y PAGINADAS (BingX da ~1000 por llamada).
     """
@@ -773,8 +798,6 @@ async def process_position_tp(exchange: "ccxt.bingx", position: dict, run_gestio
             return
 
         closes = [c[4] for c in closed]
-        highs = [c[2] for c in closed]
-        lows = [c[3] for c in closed]
 
         close_series = pd.Series(closes, dtype="float64")
         sma20_series = sma(close_series, SMA_TP_TRIGGER)
@@ -783,13 +806,18 @@ async def process_position_tp(exchange: "ccxt.bingx", position: dict, run_gestio
         ema200_now = float(ema200_series.iloc[-1])
 
         search_start_idx = len(closed) - OHLCV_LIMIT_TP
-        search_highs = highs[search_start_idx:]
-        search_lows = lows[search_start_idx:]
 
         demo = _es_sandbox(exchange)
         adjunto = _buscar_protector(symbol, "TP_ATTACHED", demo)
 
-        # ---- Gatillo 1: toque de SMA20(1h) -> Take Profit ----
+        # Hora de apertura de la posición: los toques solo cuentan DESPUÉS de ella.
+        entry_ts = _ts_entrada(position)
+        if entry_ts is None:
+            log.warning("%s: no se pudo leer la hora de apertura de la posición; no se coloca TP ni stop "
+                        "de break even en esta corrida (se reintenta en la próxima).", symbol)
+            return
+
+        # ---- Gatillo 1: toque de SMA20(1h) POSTERIOR A LA APERTURA -> Take Profit ----
         if adjunto and adjunto.get("replaced"):
             log.info("%s: el TP adjunto ya fue reemplazado tras el toque de SMA20(1h); no se repite.", symbol)
 
@@ -818,16 +846,12 @@ async def process_position_tp(exchange: "ccxt.bingx", position: dict, run_gestio
                 )
 
         else:
-            touched_sma20_idx = _find_first_ema_touch(
-                search_highs, search_lows,
-                sma20_series.iloc[search_start_idx:].reset_index(drop=True),
-            )
-            if touched_sma20_idx is not None:
-                touch_idx_full = search_start_idx + touched_sma20_idx
+            touch_idx_full = _first_touch_after(closed, sma20_series, search_start_idx, entry_ts)
+            if touch_idx_full is not None:
                 touch_ts = int(closed[touch_idx_full][0])
                 log.info(
-                    "%s tocó SMA20(1h) en la vela ts=%d (%s UTC) [SMA20 en ese momento=%.6f]. "
-                    "EMA200 actual=%.6f. Verificando/colocando Take Profit...",
+                    "%s tocó SMA20(1h) DESPUÉS de abrir la posición, en la vela ts=%d (%s UTC) "
+                    "[SMA20 en ese momento=%.6f]. EMA200 actual=%.6f. Verificando/colocando Take Profit...",
                     symbol, touch_ts, pd.to_datetime(touch_ts, unit="ms", utc=True),
                     float(sma20_series.iloc[touch_idx_full]), ema200_now,
                 )
@@ -835,30 +859,26 @@ async def process_position_tp(exchange: "ccxt.bingx", position: dict, run_gestio
                 await set_take_profit(exchange, position, ema200_now, detalle_toque=detalle)
             else:
                 log.info(
-                    "%s aún no ha tocado la SMA20(1h) en el historial revisado [SMA20 actual=%.6f]",
+                    "%s aún no ha tocado la SMA20(1h) después de abrir la posición [SMA20 actual=%.6f]",
                     symbol, float(sma20_series.iloc[-1]),
                 )
 
-        # ---- Gatillo 2: toque de EMA50(1h) -> zona de break even -> Stop Loss en la entrada ----
-        touched_ema50_idx = _find_first_ema_touch(
-            search_highs, search_lows,
-            ema50_series.iloc[search_start_idx:].reset_index(drop=True),
-        )
-        if touched_ema50_idx is not None:
-            touch_idx_full = search_start_idx + touched_ema50_idx
+        # ---- Gatillo 2: toque de EMA50(1h) POSTERIOR A LA APERTURA -> zona de break even -> Stop Loss en la entrada ----
+        touch_idx_full = _first_touch_after(closed, ema50_series, search_start_idx, entry_ts)
+        if touch_idx_full is not None:
             touch_ts = int(closed[touch_idx_full][0])
             hora = pd.to_datetime(touch_ts, unit="ms", utc=True).strftime("%Y-%m-%d %H:%M")
             ema50_touch = float(ema50_series.iloc[touch_idx_full])
             log.info(
-                "%s tocó EMA50(1h) en la vela ts=%d (%s UTC) [EMA50 en ese momento=%.6f]. "
-                "Zona de break even: verificando/colocando Stop Loss...",
+                "%s tocó EMA50(1h) DESPUÉS de abrir la posición, en la vela ts=%d (%s UTC) "
+                "[EMA50 en ese momento=%.6f]. Zona de break even: verificando/colocando Stop Loss...",
                 symbol, touch_ts, hora, ema50_touch,
             )
             detalle = f"tocó EMA50(1h) en {hora} UTC (EMA50={ema50_touch:.6f}) = zona de break even"
             await set_break_even_stop_short(exchange, position, detalle_toque=detalle)
         else:
             log.info(
-                "%s aún no ha tocado la EMA50(1h) en el historial revisado [EMA50 actual=%.6f]",
+                "%s aún no ha tocado la EMA50(1h) después de abrir la posición [EMA50 actual=%.6f]",
                 symbol, float(ema50_series.iloc[-1]),
             )
 
@@ -1073,6 +1093,9 @@ async def _long_gestionar_abierta(exchange: "ccxt.bingx", market_exchange: "ccxt
         else:
             try:
                 since = int(sl_rec.get("since_ts") or rec.get("filled_ts") or rec.get("created_ts") or 0)
+                # Solo velas 1h COMPLETAS posteriores a la entrada: la vela donde se entró incluye
+                # precios anteriores a la entrada y su máximo podría disparar el stop antes de tiempo.
+                since = (since // 3_600_000 + 1) * 3_600_000
                 ohlcv = await market_exchange.fetch_ohlcv(symbol, timeframe="1h", since=since, limit=1000)
                 max_high = max((float(c[2]) for c in ohlcv), default=0.0)
                 trigger = float(sl_rec["trigger_price"])
@@ -1469,6 +1492,8 @@ def _nota_entrada(plan: dict) -> str:
         nota += f" | Macro análisis (vela 4h anterior, cerrada): RSI6={f(plan.get('rsi6_4h_macro'))}"
     if plan.get("dir_nota"):
         nota += f" | {plan['dir_nota']}"
+    if plan.get("usa_ema200_15m"):
+        nota += " | apalancamiento con EMA200(15m)"
     if plan.get("margen_nota"):
         nota += f" | {plan['margen_nota']}"
     return nota
@@ -1522,6 +1547,8 @@ async def execute_entry(exchange: "ccxt.bingx", plan: dict) -> bool:
              El Take Profit lo coloca el Paso 1 (cron externo) al tocar la SMA20(1h).
       LONG : con Take Profit ADJUNTO (límite). precio <= SMA20(5m) -> mercado;
              si no, orden LÍMITE en la SMA20(5m).
+             Apalancamiento: EMA200(5m), o EMA200(15m) si plan["usa_ema200_15m"]
+             (P1 con bordes W%R 1h iguales).
     Margen (todas las entradas): BINGX_LOW_RISK (5% / 10% del margen LIBRE).
     """
     symbol = plan["symbol"]
@@ -1570,7 +1597,14 @@ async def execute_entry(exchange: "ccxt.bingx", plan: dict) -> bool:
 
         try:
             if es_long:
-                leverage_calc = strat_short.calculate_leverage_long(reference_price, plan["ema200_5m_value"])
+                # P1 con bordes W%R 1h iguales: EMA200(15m); el resto de los LONG: EMA200(5m).
+                if plan.get("usa_ema200_15m"):
+                    ema_lev, ema_lev_tf = plan["ema200_15m_value"], "15m"
+                else:
+                    ema_lev, ema_lev_tf = plan["ema200_5m_value"], "5m"
+                log.info("%s [Paso 14][LONG] Apalancamiento: distancia a la EMA200(%s)=%.8f",
+                         symbol, ema_lev_tf, ema_lev)
+                leverage_calc = strat_short.calculate_leverage_long(reference_price, ema_lev)
             else:
                 leverage_calc = strat_short.calculate_leverage(max_high_5m, reference_price)
         except ValueError as exc:
@@ -1817,8 +1851,8 @@ async def main() -> None:
     )
     log.info(
         "Gestión de posiciones desde el disparador externo (SHORT: TP al tocar la SMA20(1h) y Stop Loss de break "
-        "even al tocar la EMA50(1h) | LONG: Stop Loss de break even al subir la distancia a la EMA50(1h)) %s en "
-        "esta corrida (RUN_GESTION_EXTERNA=%s).",
+        "even al tocar la EMA50(1h), solo tras la apertura | LONG: Stop Loss de break even al subir la distancia "
+        "a la EMA50(1h)) %s en esta corrida (RUN_GESTION_EXTERNA=%s).",
         "ACTIVADA" if run_gestion_externa else "DESACTIVADA",
         run_gestion_externa,
     )
