@@ -5,14 +5,14 @@
         "STOP límite (stopPrice)": {
           "codigo": "109420",
           "mensaje": "bingx {\"code\":109420,\"msg\":\"position not exist\",\"data\":{}}",
-          "fecha_utc": "2026-12-01 16:04"
+          "fecha_utc": "2026-12-07 20:03"
         }
       }
     },
     "short_pendiente": {
       "variante": "limit + triggerPrice (ccxt)",
-      "ts": 1796141054344,
-      "fecha_utc": "2026-12-01 16:04",
+      "ts": 1796673813343,
+      "fecha_utc": "2026-12-07 20:03",
       "ccxt": "4.5.93"
     },
     "long_tp_adjunto": {
