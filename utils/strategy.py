@@ -17,27 +17,42 @@ PASOS 2 a 10 = FILTROS OBLIGATORIOS (el par debe pasarlos todos):
   Paso 6 (5m): lo mismo en 5m.
   Paso 7 (15m): chequeo de bordes de W%R.
   Paso 8 (5m): idéntico al Paso 7 en 5m.
-  Paso 9 (1h): chequeo de bordes de W%R en 1h (SEMIFILTRO, NUEVO).
+  Paso 9 (1h): chequeo de bordes de W%R en 1h (SEMIFILTRO).
                Solo compara W%R6 contra W%R12 (sin W%R24).
                Vela del máximo VERDE: W%R6 != W%R12 en esa vela.
                Vela del máximo ROJA : W%R6 != W%R12 en esa vela Y en la verde
                                       que la antecede (si la anterior no es
                                       verde, se descarta).
                Si coinciden (la amplitud a = |W%R6 - W%R12| sería 0, k = 0 y
-               ln(0) queda indeterminado):
-                 - L1 NORMAL (el que daba LONG): NO se descarta; la dirección
-                   cambia de LONG a SHORT (con RSI6 15m/5m >= 90 se descarta).
-                 - CUALQUIER otro patrón (incluida L1_ANOMALY): se DESCARTA.
+               ln(0) queda indeterminado) hay DOS excepciones al descarte:
+                 - L1 NORMAL (SMA20 bajo EMA50, ambas bajo EMA200 4h): NO se
+                   descarta; la dirección cambia de LONG a SHORT (con RSI6
+                   15m/5m >= 90 se descarta).
+                 - P1 (SMA20 sobre EMA50, ambas bajo EMA200 4h) (NUEVO): NO se
+                   descarta SOLO si el precio de entrada está BAJO la EMA200(4h)
+                   y el RSI6 de 15m y 5m es < 90 (lo que normalmente sería
+                   SHORT): la dirección cambia de SHORT a LONG, y el
+                   apalancamiento se calcula contra la EMA200(15m) en vez de
+                   la EMA200(5m).
+                 - CUALQUIER otro patrón (incluida L1_ANOMALY) o cualquier otro
+                   caso de P1 (precio sobre la EMA200 4h o RSI6 >= 90): se DESCARTA.
   Paso 10: volumen 24h >= MIN_VOLUME_24H_USDT.
 
 PASO 11 (ciclo en 4h) decide la DIRECCIÓN. Cada combinación de SMA20 / EMA50 /
-EMA200 en 4h indica qué hacer (salvo P4, que se IGNORA).
+EMA200 en 4h indica qué hacer (salvo P4, que se IGNORA). Las medias 4h se
+calculan con velas CERRADAS (la vela en formación se descarta).
   RSI6 de 15m y 5m: se miden en la vela VERDE más cercana hacia atrás desde
   la vela roja del máximo (sin límite de retroceso). "Sobrecomprado" = >= 90.
 
   Ambas BAJO la EMA200:
     - SMA20 sobre EMA50 (P1, inicio de ciclo alcista):
-        RSI6 15m y 5m < 90 -> SHORT | alguno >= 90 -> LONG.
+        BORDES W%R 1h IGUALES (Paso 9): precio bajo EMA200(4h) y RSI6 15m/5m < 90
+              -> LONG (apalancamiento con EMA200(15m)); cualquier otro caso -> se descarta.
+        Bordes distintos:
+          RSI6 15m o 5m >= 90 -> LONG.
+          RSI6 15m y 5m < 90:
+              precio de entrada BAJO la EMA200(4h)  -> SHORT.
+              precio de entrada SOBRE la EMA200(4h) -> LONG (NUEVO).
     - SMA20 bajo EMA50 (L1, LONG convencional):
         ANOMALY EN L1: si en el tramo actual (la EMA50 SIEMPRE bajo la
         EMA200) la SMA20 hizo el patrón completo de ida y vuelta:
@@ -84,6 +99,7 @@ PASOS 12 y 13 (SINGULARIDAD): 15m y, si no, 5m. Solo S > 0.
 PASO 14: apalancamiento y tamaño.
   SHORT: 80 / distancia% del máximo(5m) al precio de referencia.
   LONG : 80 / distancia% del precio de referencia a la EMA200(5m).
+         (LONG de P1 con bordes W%R 1h iguales: a la EMA200(15m).)
 
 RIESGO (todas las entradas): BINGX_LOW_RISK=true -> 5% del MARGEN LIBRE;
 false -> 10% del MARGEN LIBRE (no del margen total). Siempre con el tope del
@@ -476,7 +492,7 @@ def _get_rsi6_rsi12(df_closed: pd.DataFrame, idx: int) -> tuple[float, float]:
 
 
 # ----------------------------------------------------------------------
-# Paso 9 (NUEVO): chequeo de bordes de W%R en 1h (SEMIFILTRO)
+# Paso 9: chequeo de bordes de W%R en 1h (SEMIFILTRO)
 # ----------------------------------------------------------------------
 def check_wr_bordes_1h(df_1h_closed: pd.DataFrame, idx: int):
     """
@@ -486,7 +502,8 @@ def check_wr_bordes_1h(df_1h_closed: pd.DataFrame, idx: int):
         antecede; si la anterior no existe o no es verde, falla.
     Devuelve (ok, info). Si falla, info["motivo"] es:
       "iguales"   -> W%R6 == W%R12 en alguna de las velas medidas
-                     (en L1 normal NO descarta: cambia LONG a SHORT)
+                     (en L1 normal y en P1 NO descarta siempre: cambia la dirección;
+                      ver resolver_direccion)
       "sin_verde" -> vela roja sin verde previa (descarta siempre)
     """
     high = df_1h_closed["high"]
@@ -627,13 +644,15 @@ async def check_step_11(exchange, symbol: str):
       "L1"          -> ambas bajo EMA200, SMA20 bajo EMA50 (LONG convencional)
       "L1_ANOMALY"  -> L1 con la ANOMALY (patrón completo de ida y vuelta de la SMA20 en el tramo):
                        en vez de LONG se opera SHORT (RSI6 15m/5m >= 90 -> se descarta)
-      "P1"          -> ambas bajo EMA200, SMA20 sobre EMA50 (SHORT con posible conversión a LONG)
+      "P1"          -> ambas bajo EMA200, SMA20 sobre EMA50 (SHORT; LONG si RSI6>=90 o si el
+                       precio de entrada está sobre la EMA200(4h); y LONG con bordes W%R 1h
+                       iguales + precio bajo la EMA200(4h) + RSI6<90)
       "TRENZADO"    -> ambas sobre EMA200, SMA20 sobre EMA50 pero con la SMA20 "trenzada"
                        en el tramo actual (SHORT, o LONG si RSI6 15m/5m >= 90)
       "SHORT_FIJO"  -> P2a, P2b y P3: siempre SHORT, el RSI 15m/5m no aplica
     P4 (EMA50 sobre la EMA200 y SMA20 bajo la EMA200) -> se DESCARTA: no se opera.
     La dirección FINAL la fija resolver_direccion() con los RSI6 de 15m/5m
-    (y, en L1 normal, con el chequeo de bordes de W%R en 1h del Paso 9).
+    (y, en L1 normal y P1, con el chequeo de bordes de W%R en 1h del Paso 9).
     """
     df_4h, err = await _fetch_closed_df(exchange, symbol, "4h", OHLCV_LIMIT_4H, MIN_CANDLES_4H)
     if df_4h is None:
@@ -704,7 +723,11 @@ async def check_step_11(exchange, symbol: str):
 def resolver_direccion(info11: dict, rsi_15m, rsi_5m, precio_ref, bordes_1h_iguales: bool = False):
     """
     Dirección FINAL según el patrón 4h y el RSI6 de 15m/5m (>= 90 = sobrecompra).
-    `bordes_1h_iguales` (Paso 9): solo llega True en L1 normal; cambia LONG a SHORT.
+    `bordes_1h_iguales` (Paso 9): solo llega True en L1 normal y en P1.
+      - L1 normal: cambia LONG a SHORT.
+      - P1: cambia SHORT a LONG (solo con precio bajo la EMA200(4h) y RSI6 < 90).
+    `precio_ref`: precio de entrada (último precio si entra a mercado, o la SMA20(5m)
+    si queda pendiente). Se calcula en L1 normal sin bordes iguales y en P1.
     Devuelve (direccion | None, nota). None = se descarta.
     """
     tipo = info11["tipo"]
@@ -719,8 +742,19 @@ def resolver_direccion(info11: dict, rsi_15m, rsi_5m, precio_ref, bordes_1h_igua
         return "short", None
 
     if tipo == "P1":
+        e200_4h = info11["ema200_4h"]
+        if bordes_1h_iguales:
+            # Paso 9 en P1: SOLO se opera con precio bajo la EMA200(4h) y RSI6<90 (-> LONG).
+            if sobre:
+                return None, "P1 con bordes W%R 1h iguales y RSI6>=90 en 15m/5m: se descarta"
+            if precio_ref is not None and precio_ref <= e200_4h:
+                return "long", ("P1 con bordes W%R(6 y 12) iguales en 1h y precio bajo EMA200(4h): "
+                                "LONG en lugar de SHORT")
+            return None, "P1 con bordes W%R 1h iguales y precio sobre EMA200(4h): se descarta"
         if sobre:
             return "long", "P1 con RSI6>=90 en 15m/5m: pasa de SHORT a LONG"
+        if precio_ref is not None and precio_ref > e200_4h:
+            return "long", "P1 con RSI6<90 y precio sobre EMA200(4h): LONG en lugar de SHORT"
         return "short", None
 
     if tipo == "L1_ANOMALY":
@@ -807,14 +841,18 @@ def calculate_leverage(max_high_5m: float, reference_price: float) -> float:
     return _leverage_from_distance(distancia_pct)
 
 
-def calculate_leverage_long(reference_price: float, ema200_5m: float) -> float:
-    """LONG. Distancia = del precio de referencia hacia abajo hasta la EMA200(5m)."""
+def calculate_leverage_long(reference_price: float, ema200: float) -> float:
+    """
+    LONG. Distancia = del precio de referencia hacia abajo hasta la EMA200.
+    Normalmente la EMA200(5m); en P1 con bordes W%R 1h iguales, la EMA200(15m)
+    (la elige execute_entry con plan["usa_ema200_15m"]).
+    """
     if reference_price <= 0:
         raise ValueError("reference_price inválido")
 
-    distancia_pct = (reference_price - ema200_5m) / reference_price * 100
+    distancia_pct = (reference_price - ema200) / reference_price * 100
     if distancia_pct <= 0:
-        raise ValueError("La EMA200(5m) está por encima del precio de referencia, distancia inválida")
+        raise ValueError("La EMA200 está por encima del precio de referencia, distancia inválida")
 
     return _leverage_from_distance(distancia_pct)
 
@@ -1000,16 +1038,18 @@ async def evaluate_symbol(exchange, symbol: str):
 
         # Paso 9 (1h): SEMIFILTRO de bordes W%R6 vs W%R12.
         #   - Iguales en L1 normal -> NO descarta: la dirección pasa de LONG a SHORT.
+        #   - Iguales en P1 -> NO descarta aquí: resolver_direccion decide (LONG solo con
+        #     precio bajo la EMA200(4h) y RSI6<90; si no, se descarta).
         #   - Iguales en cualquier otro patrón -> se descarta.
         #   - Vela roja sin verde previa -> se descarta siempre.
         bordes_1h_iguales = False
         ok9, res9 = check_wr_bordes_1h(df_1h, info["last_idx"])
         if ok9:
             log.info("%s aprobó [Paso 9]: bordes W%%R(6 y 12) 1h OK %s.", symbol, res9["medidas"])
-        elif res9["motivo"] == "iguales" and info11["tipo"] == "L1":
+        elif res9["motivo"] == "iguales" and info11["tipo"] in ("L1", "P1"):
             bordes_1h_iguales = True
-            log.info("%s [Paso 9] %s -> L1 normal: no se descarta, la dirección cambia de LONG a SHORT.",
-                     symbol, res9["reason"])
+            log.info("%s [Paso 9] %s -> %s: no se descarta aquí, la dirección se resuelve en el Paso 11.",
+                     symbol, res9["reason"], info11["tipo"])
         else:
             log.info("%s descartado en %s", symbol, res9["reason"])
             return None, 9
@@ -1024,21 +1064,24 @@ async def evaluate_symbol(exchange, symbol: str):
         if info11.get("macro_aplica"):
             log.info("%s [Macro análisis] RSI6 vela 4h anterior (cerrada)=%s", symbol, _fmt(info11.get("rsi6_4h_macro")))
 
-        # Datos de la entrada (necesarios para decidir la dirección en L1).
+        # Datos de la entrada (necesarios para decidir la dirección en L1 y P1).
         max_high_5m = float(res6["max_high"])
         ma20_5m_value = float(sma(df_5m["close"], 20).iloc[idx5])
         ema200_5m_value = float(ema(df_5m["close"], 200).iloc[-1])
+        ema200_15m_value = float(ema(df_15m["close"], 200).iloc[-1])
 
         # Precio de referencia de la entrada: el último precio si entra a mercado,
-        # o la SMA20(5m) si queda como orden pendiente. Solo hace falta en L1 normal
-        # SIN bordes iguales en 1h (con bordes iguales ya se va SHORT; la Anomaly en L1
-        # tampoco depende del precio respecto a la EMA200(4h)).
+        # o la SMA20(5m) si queda como orden pendiente. Hace falta en:
+        #   - P1 (siempre: precio contra la EMA200(4h), con o sin bordes iguales en 1h).
+        #   - L1 normal SIN bordes iguales en 1h (con bordes iguales ya se va SHORT; la
+        #     Anomaly en L1 tampoco depende del precio respecto a la EMA200(4h)).
         precio_ref = None
-        if info11["tipo"] == "L1" and not bordes_1h_iguales:
+        if info11["tipo"] == "P1" or (info11["tipo"] == "L1" and not bordes_1h_iguales):
             ticker = await exchange.fetch_ticker(symbol)
             last = ticker.get("last")
             if last is None:
-                log.info("%s descartado en [Paso 11]: no se pudo leer el precio actual para el patrón L1.", symbol)
+                log.info("%s descartado en [Paso 11]: no se pudo leer el precio actual para el patrón %s.",
+                         symbol, info11["tipo"])
                 return None, 11
             last = float(last)
             precio_ref = last if last <= ma20_5m_value else ma20_5m_value
@@ -1079,9 +1122,12 @@ async def evaluate_symbol(exchange, symbol: str):
                 return None, 13
 
         # Paso 14: datos para apalancamiento y entrada.
+        usa_ema200_15m = bool(info11["tipo"] == "P1" and bordes_1h_iguales and direccion == "long")
         log.info(
-            "%s [Paso 14] Datos preparados: %s | max_high_5m=%.8f | ma20_5m_value=%.8f | ema200_5m=%.8f | ema200_1h=%.8f",
-            symbol, direccion.upper(), max_high_5m, ma20_5m_value, ema200_5m_value, ema200_1h_value,
+            "%s [Paso 14] Datos preparados: %s | max_high_5m=%.8f | ma20_5m_value=%.8f | ema200_5m=%.8f | "
+            "ema200_15m=%.8f | ema200_1h=%.8f | apalancamiento LONG con EMA200(%s)",
+            symbol, direccion.upper(), max_high_5m, ma20_5m_value, ema200_5m_value, ema200_15m_value,
+            ema200_1h_value, "15m" if usa_ema200_15m else "5m",
         )
 
         plan = {
@@ -1095,6 +1141,8 @@ async def evaluate_symbol(exchange, symbol: str):
             "dir_nota": nota_dir,
             "ma20_5m_value": ma20_5m_value,
             "ema200_5m_value": ema200_5m_value,
+            "ema200_15m_value": ema200_15m_value,
+            "usa_ema200_15m": usa_ema200_15m,
             "ema200_1h_value": ema200_1h_value,
             "max_high_5m": max_high_5m,
             "round_start_ts": round_start_ts,
