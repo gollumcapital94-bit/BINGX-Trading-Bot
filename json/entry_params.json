@@ -11,8 +11,8 @@
     },
     "short_pendiente": {
       "variante": "limit + triggerPrice (ccxt)",
-      "ts": 1796673813343,
-      "fecha_utc": "2026-12-07 20:03",
+      "ts": 1796716998515,
+      "fecha_utc": "2026-12-08 08:03",
       "ccxt": "4.5.93"
     },
     "long_tp_adjunto": {
