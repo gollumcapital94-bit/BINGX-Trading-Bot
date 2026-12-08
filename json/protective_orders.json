@@ -5,5 +5,13 @@
     "order_id": "2130286449714094080",
     "created_ts": 1796734843189,
     "demo": true
+  },
+  {
+    "symbol": "ZETA/USDT:USDT",
+    "kind": "BE",
+    "order_id": "2130377040225460224",
+    "created_ts": 1796756441634,
+    "demo": true,
+    "entry_price": 0.07615
   }
 ]
