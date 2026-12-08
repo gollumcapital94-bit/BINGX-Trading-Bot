@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "symbol": "XLM/USDT:USDT",
+    "demo": true,
+    "entry_price": 0.12486,
+    "status": "watching",
+    "threshold_pct": 4.608160187900246,
+    "trigger_price": 0.13061,
+    "be_order_id": null,
+    "since_ts": 1796686502000
+  }
+]
