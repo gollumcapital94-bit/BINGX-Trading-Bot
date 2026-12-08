@@ -1,1 +1,9 @@
-[]
+[
+  {
+    "symbol": "ZETA/USDT:USDT",
+    "kind": "TP",
+    "order_id": "2130286449714094080",
+    "created_ts": 1796734843189,
+    "demo": true
+  }
+]
