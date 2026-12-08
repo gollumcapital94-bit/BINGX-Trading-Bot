@@ -5,7 +5,7 @@
     "symbols": []
   },
   "demo": {
-    "last_check_ms": 1796734830861,
+    "last_check_ms": 1796738434675,
     "notified": [
       "I:RUNE-USDT:1795738740000",
       "F:2126512231081316352",
@@ -19,6 +19,7 @@
       "I:ZETA-USDT:1796695530000"
     ],
     "symbols": [
+      "XLM-USDT",
       "ZETA-USDT"
     ],
     "snapshot": {
@@ -27,9 +28,18 @@
         "side": "SHORT",
         "entry": 0.07615,
         "contracts": 84480.11,
-        "leverage": 5.0,
-        "margin": 1286.6320753,
-        "ts": 1796734830861
+        "leverage": 4.0,
+        "margin": 1608.290094125,
+        "ts": 1796738434675
+      },
+      "XLM-USDT|LONG": {
+        "symbol": "XLM-USDT",
+        "side": "LONG",
+        "entry": 0.124,
+        "contracts": 27742.0,
+        "leverage": 20.0,
+        "margin": 172.00039999999998,
+        "ts": 1796738434675
       }
     }
   }
