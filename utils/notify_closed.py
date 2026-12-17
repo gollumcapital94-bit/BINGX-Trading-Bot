@@ -27,7 +27,7 @@ CAMBIOS (cierres que no avisaban):
      foto (se abrió y cerró entre dos corridas) el aviso dice "ROI: n/d".
   7) BARRIDO DE BALANCE (movido desde script.py): al final de cada corrida, si el
      balance TOTAL de futuros (libre + margen en posiciones) supera
-     FUTURES_BALANCE_CAP_USDT (10,000 USDT), el excedente se transfiere de la
+     FUTURES_BALANCE_CAP_USDT (5,000 USDT), el excedente se transfiere de la
      cuenta de futuros a fondos y se avisa por Telegram. Solo cuenta REAL
      (en DEMO se omite). Si falla la lectura o la transferencia, también avisa.
 
@@ -72,7 +72,7 @@ MIN_LOOKBACK_MS = int(float(os.environ.get("NOTIFY_LOOKBACK_HOURS", "6")) * 3_60
 MAX_SECONDS = float(os.environ.get("NOTIFY_MAX_SECONDS", "540"))
 
 # Barrido de balance (cuenta de futuros -> fondos). Solo cuenta REAL.
-FUTURES_BALANCE_CAP_USDT = 10_000.0
+FUTURES_BALANCE_CAP_USDT = 5_000.0
 FUND_TRANSFER_FROM_ACCOUNT = "swap"
 FUND_TRANSFER_TO_ACCOUNT = "funding"
 
