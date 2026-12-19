@@ -5,7 +5,7 @@
     "symbols": []
   },
   "demo": {
-    "last_check_ms": 1797638434046,
+    "last_check_ms": 1797642038275,
     "notified": [
       "I:RUNE-USDT:1795738740000",
       "F:2126512231081316352",
@@ -18,21 +18,10 @@
       "F:2130098976444125184",
       "I:ZETA-USDT:1796695530000",
       "I:ZETA-USDT:1796810642000",
-      "F:2131018911903125504"
+      "F:2131018911903125504",
+      "F:2134079874013335552"
     ],
-    "symbols": [
-      "1000BONK-USDT"
-    ],
-    "snapshot": {
-      "1000BONK-USDT|SHORT": {
-        "symbol": "1000BONK-USDT",
-        "side": "SHORT",
-        "entry": 0.001952,
-        "contracts": 2518987.0,
-        "leverage": 50.0,
-        "margin": 98.34125248000001,
-        "ts": 1797638434046
-      }
-    }
+    "symbols": [],
+    "snapshot": {}
   }
 }
