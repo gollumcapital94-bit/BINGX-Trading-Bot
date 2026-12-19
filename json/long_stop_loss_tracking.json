@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "symbol": "TAO/USDT:USDT",
+    "demo": true,
+    "entry_price": 168.9,
+    "status": "watching",
+    "threshold_pct": 4.959969007565096,
+    "trigger_price": 177.28,
+    "be_order_id": null,
+    "since_ts": 1797649439954
+  }
+]
