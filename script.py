@@ -29,8 +29,9 @@ PASO 1  -> Gestión de posiciones abiertas (SOLO desde el disparador EXTERNO, cr
            VELAS DE LA GESTIÓN: BingX entrega como máximo ~1000 velas por llamada,
            así que la gestión (SHORT y LONG) PAGINA igual que el escáner
            (strat_short._fetch_ohlcv_paginated) y lee del mercado REAL.
-PASOS 2-15 -> Escáner de nuevas entradas con strategy.py (Paso 9 = semifiltros: bordes
-           de W%R en 1h y pérdida de volatilidad; Paso 10 = volumen; Paso 11 = patrón 4h;
+PASOS 2-15 -> Escáner de nuevas entradas con strategy.py (Paso 9 = filtro de bordes de
+           W%R en 1h para TODOS los patrones + semifiltro de pérdida de volatilidad;
+           Paso 10 = volumen; Paso 11 = patrón 4h;
            Pasos 12-13 = singularidad; Paso 14 = apalancamiento y margen;
            Paso 15 = ejecución de la entrada).
            Margen (TODAS las entradas, SHORT y LONG): BINGX_LOW_RISK=true
@@ -41,6 +42,8 @@ PASOS 2-15 -> Escáner de nuevas entradas con strategy.py (Paso 9 = semifiltros:
            "en riesgo" a la vez (SHORT + LONG juntos). Una operación deja de estar
            en riesgo cuando su stop de break even queda colocado.
            Las entradas pendientes (STOP-limit SHORT sin activar) cuentan como en riesgo.
+           Un par con una entrada SHORT pendiente (orden STOP-limit sin activar) tampoco
+           se vuelve a abrir como SHORT mientras esa orden siga viva (evita duplicados).
            Si hay más señales que cupos, se abren en el orden en que salen del escáner.
 EXTRA   -> El BARRIDO DE BALANCE ya NO vive en este bot: ahora lo hace el bot
            notificador (utils/notify_closed.py), que avisa por Telegram.
@@ -1295,6 +1298,37 @@ async def contar_operaciones_en_riesgo(exchange_short: "ccxt.bingx", exchange_lo
         return None
 
 
+async def simbolos_short_pendientes(exchange_short: "ccxt.bingx", allowed_symbols: set[str]) -> set[str]:
+    """
+    Símbolos con una orden de ENTRADA SHORT (venta, lado SHORT) todavía abierta, es decir,
+    un STOP-limit en la SMA20(5m) que aún no se activó. Se usan para que el escáner NO abra
+    otro SHORT sobre el mismo par mientras esa orden siga viva (evita entradas duplicadas).
+    Si no se pueden leer las órdenes se devuelve un conjunto vacío y se avisa.
+    """
+    try:
+        open_orders = await exchange_short.fetch_open_orders()
+    except Exception as exc:
+        log.warning(
+            "[Entradas] ADVERTENCIA: no se pudieron obtener las órdenes abiertas de la cuenta SHORT "
+            "para excluir pares con entrada pendiente; esta corrida solo excluye los SHORT ya abiertos (%s).", exc,
+        )
+        return set()
+
+    pendientes: set[str] = set()
+    for order in open_orders:
+        info = order.get("info", {}) or {}
+        o_position_side = str(info.get("positionSide") or order.get("positionSide") or "").upper()
+        o_side = str(order.get("side") or info.get("side") or "").upper()
+        symbol = order.get("symbol")
+        if o_position_side == "SHORT" and o_side == "SELL" and symbol in allowed_symbols:
+            pendientes.add(symbol)
+
+    if pendientes:
+        log.info("[Entradas] Pares con entrada SHORT pendiente (excluidos del escáner SHORT): %s",
+                 ", ".join(sorted(pendientes)))
+    return pendientes
+
+
 # ----------------------------------------------------------------------
 # PASOS 14-15: apalancamiento/margen y ejecución de la entrada.
 # ----------------------------------------------------------------------
@@ -1915,8 +1949,9 @@ async def main() -> None:
         allowed_symbols = set(await get_usdt_futures_symbols(market_exchange))
 
         short_positions = await get_open_positions(exchange_short, allowed_symbols, side="short")
-        excl_short = {p["symbol"] for p in short_positions}
-        await limpiar_protectores_sin_posicion(exchange_short, excl_short)
+        # Solo posiciones abiertas: es lo que usa la limpieza de registros protectores.
+        symbols_short_abiertos = {p["symbol"] for p in short_positions}
+        await limpiar_protectores_sin_posicion(exchange_short, symbols_short_abiertos)
 
         long_positions = await get_open_positions(exchange_long, allowed_symbols, side="long")
 
@@ -1928,6 +1963,11 @@ async def main() -> None:
         )
 
         if mode != "tp_only":
+            # Exclusión SHORT del escáner = posiciones SHORT abiertas + pares con una entrada
+            # STOP-limit SHORT todavía pendiente (evita abrir un segundo SHORT sobre el mismo par).
+            pendientes_short = await simbolos_short_pendientes(exchange_short, allowed_symbols)
+            excl_short = symbols_short_abiertos | pendientes_short
+
             # Se recalcula tras la gestión (p. ej. una orden límite LONG antigua pudo cancelarse).
             excl_long = {p["symbol"] for p in long_positions} | _symbols_long_en_seguimiento(demo_long)
             await run_pasos_2_a_15_entradas(
