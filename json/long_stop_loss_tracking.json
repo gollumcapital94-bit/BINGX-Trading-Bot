@@ -1,15 +1,5 @@
 [
   {
-    "symbol": "ETC/USDT:USDT",
-    "demo": true,
-    "entry_price": 5.054,
-    "status": "watching",
-    "threshold_pct": 5.758353530871106,
-    "trigger_price": 5.345,
-    "be_order_id": null,
-    "since_ts": 1797656648957
-  },
-  {
     "symbol": "DOGE/USDT:USDT",
     "demo": true,
     "entry_price": 0.05027,
@@ -30,5 +20,15 @@
     "since_ts": 1797649439954,
     "be_price": 168.9,
     "placed_ts": 1797667242552
+  },
+  {
+    "symbol": "ETC/USDT:USDT",
+    "demo": true,
+    "entry_price": 5.054,
+    "status": "watching",
+    "threshold_pct": 5.758353530871106,
+    "trigger_price": 5.345,
+    "be_order_id": null,
+    "since_ts": 1797656648957
   }
 ]
