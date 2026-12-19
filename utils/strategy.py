@@ -17,16 +17,15 @@ PASOS 2 a 10 = FILTROS OBLIGATORIOS (el par debe pasarlos todos):
   Paso 6 (5m): lo mismo en 5m.
   Paso 7 (15m): chequeo de bordes de W%R.
   Paso 8 (5m): idéntico al Paso 7 en 5m.
-  Paso 9 (1h): SEMIFILTROS (aplican a unos patrones 4h y a otros no):
-      a) CHEQUEO DE BORDES de W%R en 1h. Solo compara W%R6 contra W%R12.
+  Paso 9 (1h): FILTRO DE BORDES + SEMIFILTRO DE VOLATILIDAD:
+      a) CHEQUEO DE BORDES de W%R en 1h (FILTRO FIJO PARA TODOS LOS PATRONES 4h,
+         SIN EXCEPCIONES). Solo compara W%R6 contra W%R12.
          Vela del máximo VERDE: W%R6 != W%R12 en esa vela.
          Vela del máximo ROJA : W%R6 != W%R12 en esa vela Y en la verde que la
                                 antecede (si la anterior no es verde, se descarta).
-         Si coinciden (bordes iguales):
-           - L1 NORMAL: NO se descarta; la dirección cambia de LONG a SHORT
-             (con RSI6 15m/5m >= 90 se descarta). SIN filtro de volatilidad.
-           - CUALQUIER otro patrón (incluidos P1 y L1_ANOMALY): se DESCARTA.
-             (P1 con bordes iguales ya NO entra: filtro fijo.)
+         Si coinciden (bordes iguales) el par se DESCARTA, sea cual sea el
+         patrón (L1 normal, L1_ANOMALY, P1, P2, etc.). Este filtro corre
+         ANTES de resolver la dirección.
       b) PÉRDIDA DE VOLATILIDAD: RSI6(5m) > RSI6(15m) (empate = no hay pérdida).
          En los patrones/ramas que llevan el filtro, si HAY pérdida de volatilidad
          NO se entra. Ver tabla en PASO 11.
@@ -39,7 +38,6 @@ desde la vela roja del máximo. "Sobrecompra" = RSI6 >= 90 en 15m o en 5m.
 
   Ambas BAJO la EMA200:
     - SMA20 sobre EMA50 (P1, inicio de ciclo alcista):
-        bordes W%R 1h iguales -> se DESCARTA (filtro fijo, Paso 9).
         sobrecompra -> LONG (sin filtro vol.)  | sin sobrecompra -> SHORT con filtro vol.
         (SHORT siempre, esté el precio sobre o bajo la EMA200(4h).)
     - SMA20 bajo EMA50 (L1):
@@ -50,11 +48,10 @@ desde la vela roja del máximo. "Sobrecompra" = RSI6 >= 90 en 15m o en 5m.
             el Take Profit va al LOW más bajo de las velas 4h cerradas desde el primer
             cruce de la SMA20 sobre la EMA50 de la anomalía hasta ahora.
             (El filtro NO descarta la anomaly; solo se MIDE para el gran slam.)
-        L1 normal:
-          bordes W%R 1h iguales -> SHORT sin filtro vol. (sobrecompra -> descarta).
+        L1 normal (los bordes W%R 1h iguales ya se descartaron en el Paso 9):
           precio de entrada BAJO la EMA200(4h): sin sobrecompra -> LONG con filtro vol.
           precio de entrada SOBRE la EMA200(4h): sin sobrecompra -> SHORT con filtro vol.
-          sobrecompra (sin bordes iguales) -> se DESCARTA.
+          sobrecompra -> se DESCARTA.
 
   Ambas SOBRE la EMA200 (la EMA50 lleva sin interrupción sobre la EMA200 desde su
   último cruce hacia arriba; ese es el "tramo actual"):
@@ -491,7 +488,7 @@ def _get_rsi6_rsi12(df_closed: pd.DataFrame, idx: int) -> tuple[float, float]:
 
 
 # ----------------------------------------------------------------------
-# Paso 9: chequeo de bordes de W%R en 1h (SEMIFILTRO)
+# Paso 9: chequeo de bordes de W%R en 1h (FILTRO FIJO PARA TODOS LOS PATRONES)
 # ----------------------------------------------------------------------
 def check_wr_bordes_1h(df_1h_closed: pd.DataFrame, idx: int):
     """
@@ -499,11 +496,10 @@ def check_wr_bordes_1h(df_1h_closed: pd.DataFrame, idx: int):
       - Vela del máximo (`idx`) VERDE: W%R6 != W%R12 en esa vela.
       - Vela del máximo ROJA: W%R6 != W%R12 en esa vela Y en la verde que la
         antecede; si la anterior no existe o no es verde, falla.
-    Devuelve (ok, info). Si falla, info["motivo"] es:
+    Devuelve (ok, info). Si falla, el par se DESCARTA en TODOS los patrones 4h
+    (sin excepciones) y info["motivo"] es:
       "iguales"   -> W%R6 == W%R12 en alguna de las velas medidas
-                     (SOLO en L1 normal NO descarta: cambia la dirección a SHORT;
-                      en cualquier otro patrón, incluido P1, se descarta)
-      "sin_verde" -> vela roja sin verde previa (descarta siempre)
+      "sin_verde" -> vela roja sin verde previa
     """
     high = df_1h_closed["high"]
     low = df_1h_closed["low"]
@@ -784,16 +780,17 @@ async def check_step_11(exchange, symbol: str):
                   "patron": "P3_sma20_sobre_ema200_ema50_bajo"}
 
 
-def resolver_direccion(info11: dict, rsi_15m, rsi_5m, precio_ref, bordes_1h_iguales: bool = False):
+def resolver_direccion(info11: dict, rsi_15m, rsi_5m, precio_ref):
     """
     Dirección FINAL según el patrón 4h y el RSI6 de 15m/5m (>= 90 = sobrecompra).
     Devuelve (direccion | None, nota, aplica_filtro_vol).
       - direccion None = se descarta.
       - aplica_filtro_vol = True si en esta rama, de haber PÉRDIDA DE VOLATILIDAD
         (RSI6 5m > RSI6 15m), NO se entra (lo aplica evaluate_symbol en el Paso 9).
-    `bordes_1h_iguales` (Paso 9): solo llega True en L1 normal.
+    Los bordes W%R 1h iguales ya se descartaron en el Paso 9 para TODOS los patrones,
+    así que aquí nunca llega un par con bordes iguales.
     `precio_ref`: precio de entrada (último precio, o la SMA20(5m) si queda pendiente);
-    solo se calcula en L1 normal sin bordes iguales.
+    solo se calcula en L1 normal.
     """
     tipo = info11["tipo"]
     sobre = _sobrecomprado(rsi_15m) or _sobrecomprado(rsi_5m)
@@ -821,7 +818,6 @@ def resolver_direccion(info11: dict, rsi_15m, rsi_5m, precio_ref, bordes_1h_igua
         return "short", None, True
 
     if tipo == "P1":
-        # Bordes W%R 1h iguales en P1 ya se descartaron en el Paso 9.
         if sobre:
             return "long", "P1 con RSI6>=90 en 15m/5m: LONG (sin filtro de volatilidad)", False
         return "short", None, True
@@ -832,13 +828,7 @@ def resolver_direccion(info11: dict, rsi_15m, rsi_5m, precio_ref, bordes_1h_igua
             return None, "Anomaly en L1 con RSI6>=90 en 15m/5m: se descarta", False
         return "short", "Anomaly en L1 (SMA20 hizo el patrón completo de ida y vuelta): SHORT en lugar de LONG", False
 
-    # tipo == "L1"
-    if bordes_1h_iguales:
-        # Paso 9: bordes W%R6 = W%R12 en 1h -> en vez de LONG se opera SHORT (sin filtro de volatilidad).
-        if sobre:
-            return None, "L1 con bordes W%R 1h iguales y RSI6>=90 en 15m/5m: se descarta", False
-        return "short", "L1 con bordes W%R(6 y 12) iguales en 1h (Paso 9): SHORT en lugar de LONG", False
-
+    # tipo == "L1" (normal)
     e200_4h = info11["ema200_4h"]
     precio_sobre_ema200 = precio_ref is not None and precio_ref > e200_4h
     if precio_sobre_ema200:
@@ -1103,21 +1093,14 @@ async def evaluate_symbol(exchange, symbol: str):
         log.info("%s aprobó [Paso 8]: bordes W%%R 5m OK (6=%.2f, 12=%.2f, 24=%.2f).",
                  symbol, res8["wr6"], res8["wr12"], res8["wr24"])
 
-        # Paso 9 (1h) (a): SEMIFILTRO de bordes W%R6 vs W%R12.
-        #   - Iguales en L1 normal -> NO descarta: la dirección pasa de LONG a SHORT.
-        #   - Iguales en cualquier otro patrón (P1 incluido) -> se descarta (filtro fijo).
-        #   - Vela roja sin verde previa -> se descarta siempre.
-        bordes_1h_iguales = False
+        # Paso 9 (1h) (a): FILTRO FIJO de bordes W%R6 vs W%R12 para TODOS los patrones 4h
+        # (L1 normal incluido). Si son iguales, o la vela roja del máximo no tiene verde
+        # previa, el par se descarta aquí, ANTES de resolver la dirección.
         ok9, res9 = check_wr_bordes_1h(df_1h, info["last_idx"])
-        if ok9:
-            log.info("%s aprobó [Paso 9]: bordes W%%R(6 y 12) 1h OK %s.", symbol, res9["medidas"])
-        elif res9["motivo"] == "iguales" and info11["tipo"] == "L1":
-            bordes_1h_iguales = True
-            log.info("%s [Paso 9] %s -> L1: no se descarta aquí, la dirección se resuelve en el Paso 11.",
-                     symbol, res9["reason"])
-        else:
+        if not ok9:
             log.info("%s descartado en %s", symbol, res9["reason"])
             return None, 9
+        log.info("%s aprobó [Paso 9]: bordes W%%R(6 y 12) 1h OK %s.", symbol, res9["medidas"])
 
         # RSI6 en 15m y 5m: vela verde más cercana hacia atrás desde la roja del máximo.
         rsi_15m, _ = medir_rsi6_verde_hacia_atras(df_15m, idx15)
@@ -1139,10 +1122,10 @@ async def evaluate_symbol(exchange, symbol: str):
         ma20_5m_value = float(sma(df_5m["close"], 20).iloc[idx5])
         ema200_5m_value = float(ema(df_5m["close"], 200).iloc[-1])
 
-        # Precio de referencia: solo hace falta en L1 normal SIN bordes iguales
+        # Precio de referencia: solo hace falta en L1 normal
         # (precio contra la EMA200(4h) decide LONG o SHORT).
         precio_ref = None
-        if info11["tipo"] == "L1" and not bordes_1h_iguales:
+        if info11["tipo"] == "L1":
             ticker = await exchange.fetch_ticker(symbol)
             last = ticker.get("last")
             if last is None:
@@ -1152,9 +1135,9 @@ async def evaluate_symbol(exchange, symbol: str):
             last = float(last)
             precio_ref = last if last <= ma20_5m_value else ma20_5m_value
 
-        # Dirección FINAL (reglas por patrón 4h + RSI6 15m/5m + bordes 1h).
+        # Dirección FINAL (reglas por patrón 4h + RSI6 15m/5m).
         direccion, nota_dir, aplica_filtro_vol = resolver_direccion(
-            info11, rsi_15m, rsi_5m, precio_ref, bordes_1h_iguales,
+            info11, rsi_15m, rsi_5m, precio_ref,
         )
         if direccion is None:
             log.info("%s descartado en [Paso 11]: %s (RSI6 15m=%s, 5m=%s)",
@@ -1219,7 +1202,6 @@ async def evaluate_symbol(exchange, symbol: str):
             "trenzado": bool(info11.get("trenzado")),
             "espejo": bool(info11.get("espejo")),
             "anomaly": bool(info11.get("anomaly")),
-            "bordes_1h_iguales": bordes_1h_iguales,
             "perdida_volatilidad": perdida_vol,
             "gran_slam": gran_slam,
             "min_4h_gran_slam": min_4h_gran_slam,
