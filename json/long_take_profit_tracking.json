@@ -14,5 +14,21 @@
     "tp_price": 183.02,
     "tp_distance_pct": null,
     "tp_order_id": "adjunto"
+  },
+  {
+    "symbol": "ETC/USDT:USDT",
+    "demo": true,
+    "status": "filled",
+    "entry_type": "market",
+    "order_id": "2134152783377469440",
+    "entry_price": 5.055,
+    "max_high_5m": 5.081,
+    "leverage": 20,
+    "amount": 6204.32,
+    "created_ts": 1797656648957,
+    "filled_ts": 1797656648957,
+    "tp_price": 5.395,
+    "tp_distance_pct": null,
+    "tp_order_id": "adjunto"
   }
 ]
