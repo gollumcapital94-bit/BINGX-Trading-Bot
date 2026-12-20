@@ -8,17 +8,5 @@
     "trigger_price": 5.345,
     "be_order_id": null,
     "since_ts": 1797656648957
-  },
-  {
-    "symbol": "TAO/USDT:USDT",
-    "demo": true,
-    "entry_price": 168.9,
-    "status": "placed",
-    "threshold_pct": 4.959969007565096,
-    "trigger_price": 177.28,
-    "be_order_id": "2134197215961899008",
-    "since_ts": 1797649439954,
-    "be_price": 168.9,
-    "placed_ts": 1797667242552
   }
 ]
