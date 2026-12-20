@@ -1,21 +1,5 @@
 [
   {
-    "symbol": "DOGE/USDT:USDT",
-    "demo": true,
-    "status": "filled",
-    "entry_type": "market",
-    "order_id": "2134213126980112384",
-    "entry_price": 0.05027,
-    "max_high_5m": 0.05038,
-    "leverage": 25,
-    "amount": 740157.0,
-    "created_ts": 1797671035988,
-    "filled_ts": 1797671035988,
-    "tp_price": 0.05347,
-    "tp_distance_pct": null,
-    "tp_order_id": "adjunto"
-  },
-  {
     "symbol": "ETC/USDT:USDT",
     "demo": true,
     "status": "filled",
