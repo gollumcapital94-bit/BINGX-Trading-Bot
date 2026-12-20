@@ -5,5 +5,13 @@
     "order_id": "2134302954474790912",
     "created_ts": 1797692452528,
     "demo": true
+  },
+  {
+    "symbol": "DOT/USDT:USDT",
+    "kind": "BE",
+    "order_id": "2134499225391161344",
+    "created_ts": 1797739247185,
+    "demo": true,
+    "entry_price": 0.5961
   }
 ]
