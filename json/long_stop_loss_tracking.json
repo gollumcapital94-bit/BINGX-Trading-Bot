@@ -1,13 +1,13 @@
 [
   {
-    "symbol": "ETC/USDT:USDT",
+    "symbol": "DOGE/USDT:USDT",
     "demo": true,
-    "entry_price": 5.054,
+    "entry_price": 0.05027,
     "status": "watching",
-    "threshold_pct": 5.758353530871106,
-    "trigger_price": 5.345,
+    "threshold_pct": 5.715036750313595,
+    "trigger_price": 0.05314,
     "be_order_id": null,
-    "since_ts": 1797656648957
+    "since_ts": 1797671035988
   },
   {
     "symbol": "TAO/USDT:USDT",
@@ -22,13 +22,13 @@
     "placed_ts": 1797667242552
   },
   {
-    "symbol": "DOGE/USDT:USDT",
+    "symbol": "ETC/USDT:USDT",
     "demo": true,
-    "entry_price": 0.05027,
+    "entry_price": 5.054,
     "status": "watching",
-    "threshold_pct": 5.715036750313595,
-    "trigger_price": 0.05314,
+    "threshold_pct": 5.758353530871106,
+    "trigger_price": 5.345,
     "be_order_id": null,
-    "since_ts": 1797671035988
+    "since_ts": 1797656648957
   }
 ]
