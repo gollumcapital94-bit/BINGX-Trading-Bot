@@ -1,15 +1,5 @@
 [
   {
-    "symbol": "DOGE/USDT:USDT",
-    "demo": true,
-    "entry_price": 0.05027,
-    "status": "watching",
-    "threshold_pct": 5.715036750313595,
-    "trigger_price": 0.05314,
-    "be_order_id": null,
-    "since_ts": 1797671035988
-  },
-  {
     "symbol": "TAO/USDT:USDT",
     "demo": true,
     "entry_price": 168.9,
@@ -30,5 +20,15 @@
     "trigger_price": 5.345,
     "be_order_id": null,
     "since_ts": 1797656648957
+  },
+  {
+    "symbol": "DOGE/USDT:USDT",
+    "demo": true,
+    "entry_price": 0.05027,
+    "status": "watching",
+    "threshold_pct": 5.715036750313595,
+    "trigger_price": 0.05314,
+    "be_order_id": null,
+    "since_ts": 1797671035988
   }
 ]
