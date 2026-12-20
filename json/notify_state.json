@@ -5,7 +5,7 @@
     "symbols": []
   },
   "demo": {
-    "last_check_ms": 1797757247930,
+    "last_check_ms": 1797760829797,
     "notified": [
       "I:RUNE-USDT:1795738740000",
       "F:2126512231081316352",
@@ -36,7 +36,7 @@
         "contracts": 29.49196,
         "leverage": 20.0,
         "margin": 249.05960220000003,
-        "ts": 1797757247930
+        "ts": 1797760829797
       },
       "ETC-USDT|LONG": {
         "symbol": "ETC-USDT",
@@ -45,7 +45,7 @@
         "contracts": 6204.32,
         "leverage": 20.0,
         "margin": 1567.831664,
-        "ts": 1797757247930
+        "ts": 1797760829797
       },
       "DOGE-USDT|LONG": {
         "symbol": "DOGE-USDT",
@@ -54,16 +54,16 @@
         "contracts": 740157.0,
         "leverage": 25.0,
         "margin": 1488.3076956000002,
-        "ts": 1797757247930
+        "ts": 1797760829797
       },
       "DOT-USDT|SHORT": {
         "symbol": "DOT-USDT",
         "side": "SHORT",
         "entry": 0.5961,
-        "contracts": 16647.1,
+        "contracts": 16643.6,
         "leverage": 75.0,
-        "margin": 132.31115079999998,
-        "ts": 1797757247930
+        "margin": 132.28333279999998,
+        "ts": 1797760829797
       }
     }
   }
