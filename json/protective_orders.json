@@ -1,1 +1,10 @@
-[]
+[
+  {
+    "symbol": "STRK/USDT:USDT",
+    "kind": "BE",
+    "order_id": "2135012569474752512",
+    "created_ts": 1797861637925,
+    "demo": true,
+    "entry_price": 0.05166
+  }
+]
