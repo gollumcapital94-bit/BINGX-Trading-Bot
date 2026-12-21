@@ -1,12 +1,1 @@
-[
-  {
-    "symbol": "ETC/USDT:USDT",
-    "demo": true,
-    "entry_price": 5.054,
-    "status": "watching",
-    "threshold_pct": 5.758353530871106,
-    "trigger_price": 5.345,
-    "be_order_id": null,
-    "since_ts": 1797656648957
-  }
-]
+[]
