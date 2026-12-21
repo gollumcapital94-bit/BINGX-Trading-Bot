@@ -5,7 +5,7 @@
     "symbols": []
   },
   "demo": {
-    "last_check_ms": 1797832827710,
+    "last_check_ms": 1797836446554,
     "notified": [
       "I:RUNE-USDT:1795738740000",
       "F:2126512231081316352",
@@ -27,7 +27,8 @@
       "I:TAO-USDT:1797805852000"
     ],
     "symbols": [
-      "ETC-USDT"
+      "ETC-USDT",
+      "STRK-USDT"
     ],
     "snapshot": {
       "ETC-USDT|LONG": {
@@ -37,7 +38,16 @@
         "contracts": 6204.32,
         "leverage": 20.0,
         "margin": 1567.831664,
-        "ts": 1797832827710
+        "ts": 1797836446554
+      },
+      "STRK-USDT|SHORT": {
+        "symbol": "STRK-USDT",
+        "side": "SHORT",
+        "entry": 0.05166,
+        "contracts": 398768.233,
+        "leverage": 15.0,
+        "margin": 1373.357794452,
+        "ts": 1797836446554
       }
     }
   }
