@@ -1,18 +1,1 @@
-[
-  {
-    "symbol": "OP/USDT:USDT",
-    "demo": true,
-    "status": "filled",
-    "entry_type": "market",
-    "order_id": "2136070409854914560",
-    "entry_price": 0.06658,
-    "max_high_5m": 0.06652,
-    "leverage": 30,
-    "amount": 639010.2,
-    "created_ts": 1798113846765,
-    "filled_ts": 1798113846765,
-    "tp_price": 0.07001,
-    "tp_distance_pct": null,
-    "tp_order_id": "adjunto"
-  }
-]
+[]
