@@ -5,7 +5,7 @@
     "symbols": []
   },
   "demo": {
-    "last_check_ms": 1798113646719,
+    "last_check_ms": 1798117237597,
     "notified": [
       "I:RUNE-USDT:1795738740000",
       "F:2126512231081316352",
@@ -29,7 +29,19 @@
       "I:STRK-USDT:1797970693000",
       "F:2136043393587875840"
     ],
-    "symbols": [],
-    "snapshot": {}
+    "symbols": [
+      "OP-USDT"
+    ],
+    "snapshot": {
+      "OP-USDT|LONG": {
+        "symbol": "OP-USDT",
+        "side": "LONG",
+        "entry": 0.06658,
+        "contracts": 639010.2,
+        "leverage": 30.0,
+        "margin": 1418.1766371999997,
+        "ts": 1798117237597
+      }
+    }
   }
 }
