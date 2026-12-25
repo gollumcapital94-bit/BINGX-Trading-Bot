@@ -9,18 +9,18 @@ PASO 1  -> Gestión de posiciones abiertas (SOLO desde el disparador EXTERNO, cr
                     ZONA DE BREAK EVEN: se coloca un STOP LOSS en el precio de entrada
                     (break even). Con el stop colocado la operación deja de contar como
                     operación en riesgo.
-                    GRAN SLAM (anomaly en L1 + pérdida de volatilidad): el TP se coloca
+                    GRAN SLAM (anomaly + pérdida de volatilidad): el TP se coloca
                     igual (al tocar la SMA20(1h)) pero apuntando al MÍNIMO 4h guardado
                     en json/protective_orders.json (kind "GRAN_SLAM").
                     (Los toques anteriores a la apertura de la posición NO cuentan, y
                     tampoco la vela 1h dentro de la cual se abrió.)
-             LONG : la entrada ya lleva un Take Profit ADJUNTO (entrada +
-                    distancia entrada->EMA200(1h)). ZONA DE BREAK EVEN cuando el
-                    precio sube desde la entrada la distancia entrada->EMA50(1h):
-                    se coloca el STOP LOSS en el precio de entrada (break even).
-                    Solo cuentan las velas 1h COMPLETAS posteriores a la entrada.
-                    (Las órdenes límite LONG pendientes de versiones anteriores se siguen
-                    gestionando hasta que se llenen o cancelen; ya no se crean nuevas.)
+             LONG : la entrada es una ORDEN LÍMITE en la SMA20(5m) y ya lleva un Take
+                    Profit ADJUNTO (entrada + distancia entrada->EMA200(1h)).
+                    ZONA DE BREAK EVEN cuando el precio sube desde la entrada la
+                    distancia entrada->EMA50(1h): se coloca el STOP LOSS en el precio
+                    de entrada (break even). Solo cuentan las velas 1h COMPLETAS
+                    posteriores a la entrada. Mientras la orden límite no se llene, se
+                    cancela si el precio rompe el máximo de 5m de la señal.
            TAKE PROFIT = ORDEN LÍMITE (TAKE_PROFIT con precio = gatillo): sin
            slippage. En el LONG, si BingX rechaza el TP adjunto como límite, se
            reintenta con TP adjunto a mercado y, en último caso, sin TP.
@@ -36,12 +36,13 @@ PASOS 2-15 -> Escáner de nuevas entradas con strategy.py (Paso 9 = filtro de bo
            Paso 15 = ejecución de la entrada).
            Margen (TODAS las entradas, SHORT y LONG): BINGX_LOW_RISK=true
            -> 5% del MARGEN LIBRE, false -> 10% del MARGEN LIBRE.
-           TODAS las entradas LONG van a MERCADO. Apalancamiento LONG: distancia del
-           precio ACTUAL a la EMA200(5m).
+           TODAS las entradas LONG van con ORDEN LÍMITE en la SMA20(5m).
+           Apalancamiento LONG: distancia del precio de entrada a la EMA200(5m).
            LÍMITE DE RIESGO: como máximo MAX_OPERACIONES_EN_RIESGO (3) operaciones
            "en riesgo" a la vez (SHORT + LONG juntos). Una operación deja de estar
            en riesgo cuando su stop de break even queda colocado.
-           Las entradas pendientes (STOP-limit SHORT sin activar) cuentan como en riesgo.
+           Las entradas pendientes (STOP-limit SHORT sin activar y límite LONG sin
+           llenar) cuentan como en riesgo.
            Un par con una entrada SHORT pendiente (orden STOP-limit sin activar) tampoco
            se vuelve a abrir como SHORT mientras esa orden siga viva (evita duplicados).
            Si hay más señales que cupos, se abren en el orden en que salen del escáner.
@@ -985,8 +986,7 @@ async def _cancelar_cierres_long(exchange: "ccxt.bingx", symbol: str) -> None:
 
 async def _long_revisar_pendiente(exchange: "ccxt.bingx", market_exchange: "ccxt.bingx", rec: dict, demo: bool):
     """
-    Revisa una orden límite LONG aún no llenada (solo quedan de versiones anteriores: ahora
-    todas las entradas LONG son a mercado). Devuelve el registro actualizado
+    Revisa una orden límite LONG aún no llenada. Devuelve el registro actualizado
     (llena o todavía pendiente) o None si se canceló/borró.
     """
     symbol = rec["symbol"]
@@ -1223,8 +1223,8 @@ async def run_long_management(exchange: "ccxt.bingx", market_exchange: "ccxt.bin
 # ----------------------------------------------------------------------
 # LÍMITE DE OPERACIONES EN RIESGO (SHORT + LONG juntos)
 #   En riesgo = operación que NO tiene su stop de break even colocado. Cuentan
-#   también las entradas pendientes (STOP-limit SHORT sin activar y, si quedara
-#   alguna de versiones anteriores, límite LONG sin llenar).
+#   también las entradas pendientes (STOP-limit SHORT sin activar y límite LONG
+#   sin llenar).
 # ----------------------------------------------------------------------
 async def _short_tiene_be(exchange: "ccxt.bingx", symbol: str):
     """
@@ -1624,8 +1624,10 @@ async def execute_entry(exchange: "ccxt.bingx", plan: dict) -> bool:
       SHORT: SIN TP adjunto. precio <= SMA20(5m) -> mercado; si no, STOP-limit en la SMA20(5m).
              El Take Profit lo coloca el Paso 1 (cron externo) al tocar la SMA20(1h)
              (GRAN SLAM: apuntando al mínimo 4h, que se guarda en json/protective_orders.json).
-      LONG : SIEMPRE a MERCADO, con Take Profit ADJUNTO (límite).
-             Apalancamiento: distancia del precio ACTUAL a la EMA200(5m).
+      LONG : ORDEN LÍMITE en la SMA20(5m), con Take Profit ADJUNTO (límite).
+             Apalancamiento: distancia del precio de entrada a la EMA200(5m).
+             (Si el precio ya está bajo la SMA20(5m), la límite se llena al momento y
+             el precio de entrada de referencia es el precio actual.)
     Margen (todas las entradas): BINGX_LOW_RISK (5% / 10% del margen LIBRE).
     """
     symbol = plan["symbol"]
@@ -1657,13 +1659,14 @@ async def execute_entry(exchange: "ccxt.bingx", plan: dict) -> bool:
             return False
         last_price = float(last_price)
 
+        touched = False
         if es_long:
-            # TODAS las entradas LONG van a MERCADO: la referencia es el precio actual.
-            touched = True
-            reference_price = last_price
+            # Orden límite en la SMA20(5m); si el precio ya está debajo, entra al precio actual.
+            limite = _px(exchange, symbol, ma20_5m_value)
+            reference_price = min(last_price, limite)
             log.info(
-                "%s [Paso 14][LONG] Entrada SIEMPRE a MERCADO -> distancia usa el precio actual=%.8f",
-                symbol, reference_price,
+                "%s [Paso 14][LONG] Entrada LÍMITE en la SMA20(5m)=%.8f -> distancia usa %.8f",
+                symbol, limite, reference_price,
             )
         else:
             touched = last_price <= ma20_5m_value
@@ -1726,23 +1729,24 @@ async def execute_entry(exchange: "ccxt.bingx", plan: dict) -> bool:
         )
 
         notional = margin_usdt * leverage
-        amount = notional / last_price
 
         if es_long:
-            # Take Profit adjunto (solo LONG), calculado desde el precio actual (entrada a mercado).
-            tp_price = _calcular_tp_entrada(exchange, symbol, direccion, last_price, plan.get("ema200_1h_value"))
+            amount = notional / limite
+            # Take Profit adjunto (solo LONG), calculado desde el precio de entrada.
+            tp_price = _calcular_tp_entrada(exchange, symbol, direccion, reference_price, plan.get("ema200_1h_value"))
 
             order, tp_adj = await _create_entry_order(
-                exchange, symbol, "market", "buy", amount, None,
-                {"positionSide": "LONG"}, last_price, tp_price,
+                exchange, symbol, "limit", "buy", amount, limite,
+                {"positionSide": "LONG"}, limite, tp_price,
             )
             log.info(
-                "[Paso 15][LONG] Market entry executed: %s | margin=%.2f USDT | leverage=%dx | order_id=%s | TP adjunto=%s | %s",
-                symbol, margin_usdt, leverage, order.get("id"), tp_price if tp_adj else "no", _nota_entrada(plan),
+                "[Paso 15][LONG] LIMIT order placed at MA20(5m)=%.8f: %s | margin=%.2f USDT | leverage=%dx | order_id=%s | TP adjunto=%s | %s",
+                limite, symbol, margin_usdt, leverage, order.get("id"), tp_price if tp_adj else "no", _nota_entrada(plan),
             )
-            _registrar_entrada_long(exchange, plan, order, True, last_price, leverage, amount, tp_price, tp_adj)
+            _registrar_entrada_long(exchange, plan, order, False, last_price, leverage, amount, tp_price, tp_adj)
             return True
         else:
+            amount = notional / last_price
             # SHORT: siempre SIN TP adjunto. El Paso 1 coloca el TP.
             if touched:
                 order, _tp_adj = await _create_entry_order(
@@ -1968,7 +1972,7 @@ async def main() -> None:
             pendientes_short = await simbolos_short_pendientes(exchange_short, allowed_symbols)
             excl_short = symbols_short_abiertos | pendientes_short
 
-            # Se recalcula tras la gestión (p. ej. una orden límite LONG antigua pudo cancelarse).
+            # Se recalcula tras la gestión (p. ej. una orden límite LONG pudo cancelarse).
             excl_long = {p["symbol"] for p in long_positions} | _symbols_long_en_seguimiento(demo_long)
             await run_pasos_2_a_15_entradas(
                 exchange_short, exchange_long, market_exchange, allowed_symbols, excl_short, excl_long,
