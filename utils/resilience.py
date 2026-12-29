@@ -1,7 +1,7 @@
 """
 Resiliencia del bot (BingX).
 
-1) Reintentos con espera creciente en las LECTURAS (velas, ticker, órdenes,
+1) Reintentos con espera creciente en las LECTURAS (mercados, velas, ticker, órdenes,
    posiciones, balance) cuando BingX responde 100410 / límite de peticiones /
    error de red. Las ESCRITURAS (crear/cancelar órdenes) NUNCA se reintentan
    aquí, para no duplicar operaciones.
@@ -24,7 +24,7 @@ from ccxt.base.errors import NetworkError
 
 log = logging.getLogger("bingx_bot.resilience")
 
-READ_METHODS = ("fetch_ohlcv", "fetch_ticker", "fetch_open_orders",
+READ_METHODS = ("load_markets", "fetch_ohlcv", "fetch_ticker", "fetch_open_orders",
                 "fetch_order", "fetch_positions", "fetch_balance")
 WRITE_METHODS = ("set_margin_mode", "set_leverage", "create_order",
                  "cancel_order", "set_position_mode", "transfer")
@@ -67,12 +67,18 @@ def _wrap_retry(exchange, name: str) -> None:
             try:
                 return await original(*args, **kwargs)
             except Exception as exc:
+                if name == "load_markets":
+                    # Evita que ccxt devuelva en el reintento la carga fallida guardada.
+                    exchange.markets_loading = None
+                    exchange.reloading_markets = False
                 if not _es_reintentable(exc):
                     raise
                 if intento == RETRY_ATTEMPTS - 1:
                     STATS["fallos_finales"][_codigo(exc)] += 1
                     raise
                 STATS["reintentos"] += 1
+                log.warning("Lectura %s falló (%s); reintento %d/%d.",
+                            name, _codigo(exc), intento + 1, RETRY_ATTEMPTS - 1)
                 await asyncio.sleep(RETRY_BASE_DELAY * (2 ** intento) + random.uniform(0, 1))
 
     wrapper._resilient = True
