@@ -45,4 +45,8 @@ strategy.evaluate_symbol = evaluate_symbol
 script._scan_and_collect_plans = scan_and_collect_plans
 
 if __name__ == "__main__":
-    asyncio.run(script.main())
+    try:
+        asyncio.run(script.main())
+    except Exception as exc:
+        script.log.error("El bot se cayó: %s: %s", type(exc).__name__, str(exc)[:500])
+        raise
