@@ -88,11 +88,11 @@ jobs:
           grep -E "Market entry executed|(STOP-)?LIMIT order placed|Orden límite LONG cancelada|\[LONG\]: la orden límite se llenó|Stop Loss break even colocado|Error colocando Stop Loss|RIESGO ELIMINADO|Take Profit colocado|Take Profit adjunto LÍMITE aceptado|no aceptó la entrada con Take Profit|no aceptó el TP adjunto|\[Límite de riesgo\] (BLOQUEADA|ADVERTENCIA)|\[Entrada descartada\]|no se pudo cancelar|BingX rechazó|no se pudo configurar el apalancamiento|no se pudo verificar|no se pudieron obtener las órdenes abiertas|Datos insuficientes de OHLCV|\[DIAGNÓSTICO\]|\[ERROR\]" bot_output.log \
             | grep -v -E "Error evaluando|Gestión de posiciones desde el disparador externo" > signals.txt || true
 
-          # Caída por excepción no controlada
+          # Caída por excepción no controlada: se manda el FINAL, donde está la causa
           if grep -q "Traceback" bot_output.log; then
             {
               echo "💥 El bot se cayó con una excepción no controlada:"
-              grep -A 15 "Traceback" bot_output.log
+              sed -n '/Traceback/,$p' bot_output.log | tail -n 25
             } >> signals.txt
           fi
 
