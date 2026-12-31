@@ -1,0 +1,9 @@
+[
+  {
+    "symbol": "INJ/USDT:USDT",
+    "demo": true,
+    "signal_ts": 1798700400000,
+    "max_high_1h": 5.312,
+    "signal_volatility_loss": true
+  }
+]
